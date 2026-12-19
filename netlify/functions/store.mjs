@@ -3,13 +3,13 @@
 //   POST {action:'save'}     → save changed records; refuses a record someone else changed since you loaded it
 //   POST {action:'queue'}    → add or update one Queue row (the tab the Make publisher reads). Never marks anything Published.
 // Values are written as plain text so nothing typed can become a spreadsheet formula.
-import { json, checkKey } from '../lib/common.mjs';
+import { json, checkKey, forbidden, maySave, mayQueue, liveHandoff } from '../lib/common.mjs';
 import { sheetConfigured, GoogleError, tabs, addTab, get, put, batchPut, append } from '../lib/sheetdb.mjs';
 
 const WS = 'Workspace';
 const WS_HEAD = ['Key', 'Type', 'Data (JSON)', 'Updated at', 'Updated by'];
 const Q_COLS = ['rowId', 'type', 'created', 'date', 'title', 'datetime', 'location', 'draft', 'image', 'status', 'notes', 'publishedAt', 'postId', 'teamupId'];
-const KEY_RE = /^(settings|event|social|review):[A-Za-z0-9:_\-#@.]{1,120}$/;
+const KEY_RE = /^(settings|event|social|review|editorial):[A-Za-z0-9:_\-#@.]{1,120}$/;
 const QUEUE_STATUSES = ['Needs review', 'APPROVED - FACEBOOK', 'Skip'];
 
 async function ensureWorkspaceTab() {
@@ -34,14 +34,14 @@ function fail(e) {
   return json(502, { status: 'unreachable', message: 'Google did not respond. Your changes are still on this computer; try again.' });
 }
 
-export default async (req) => {
+export default async (req, context) => {
   const auth = checkKey(req); if (!auth.ok) return json(auth.status, auth.body);
   if (!sheetConfigured()) return json(503, { status: 'not-configured', message: 'Shared storage is not set up on the server yet.' });
   try {
     if (req.method === 'GET') {
       await ensureWorkspaceTab();
       const [records, queue] = await Promise.all([readWorkspace(), readQueue()]);
-      return json(200, { status: 'ok', at: new Date().toISOString(), records: records.map(({ row, ...r }) => r), queue: publicQueue(queue) });
+      return json(200, { status: 'ok', at: new Date().toISOString(), role: auth.role, records: records.map(({ row, ...r }) => r), queue: publicQueue(queue) });
     }
     if (req.method !== 'POST') return json(405, { status: 'error', message: 'Use GET or POST.' });
     let body; try { body = await req.json(); } catch { return json(400, { status: 'error', message: 'Not valid JSON.' }); }
@@ -53,6 +53,7 @@ export default async (req) => {
       if (!incoming.length || incoming.length > 200) return json(400, { status: 'error', message: 'Between 1 and 200 records per save.' });
       for (const r of incoming) {
         if (!KEY_RE.test(r?.key || '')) return json(400, { status: 'error', message: `Bad record key: ${String(r?.key).slice(0, 40)}` });
+        if (!maySave(auth.role,r.key)) return forbidden();
         const s = JSON.stringify(r.data ?? null);
         if (s.length > 45000) return json(400, { status: 'error', message: `${r.key} is too large to share (pictures stay on the computer they were added on).` });
         if (/"data:image\//.test(s)) return json(400, { status: 'error', message: `${r.key} contains a picture file; pictures aren’t stored in the Sheet.` });
@@ -76,9 +77,11 @@ export default async (req) => {
       const it = body.item || {};
       if (!/^[A-Z]+-[0-9A-Za-z:\-]{1,80}$/.test(it.rowId || '')) return json(400, { status: 'error', message: 'Bad row ID.' });
       if (!QUEUE_STATUSES.includes(it.status)) return json(400, { status: 'error', message: 'The workspace can only set Needs review, APPROVED - FACEBOOK or Skip.' });
+      if(!mayQueue(auth.role,it.status)) return forbidden();
       const draft = String(it.draft || '');
       if (it.status === 'APPROVED - FACEBOOK' && !draft.trim()) return json(400, { status: 'error', message: 'There is no text to approve.' });
       if (draft.length > 5000) return json(400, { status: 'error', message: 'The post is too long.' });
+      if(!liveHandoff(context)) return json(200,{status:'test-mode',message:'Preview/test mode: nothing was added to the publishing queue.'});
       const queue = await readQueue(), cur = queue.find((q) => q.rowId === it.rowId);
       if (cur && cur.status === 'Published') return json(409, { status: 'published', message: 'This has already been published and can’t be changed here.' });
       const stamp = new Date().toLocaleString('en-US', { timeZone: 'America/Phoenix', dateStyle: 'medium', timeStyle: 'short' });
