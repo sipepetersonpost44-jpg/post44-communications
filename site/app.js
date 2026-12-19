@@ -267,7 +267,7 @@ async function syncTeamup(quiet) {
 function syncLine(p) {
   const s = p.sync || {}, imp = p.lastImport, ok = s.status === 'connected';
   const last = s.at ? `Last synced ${html(fmtWhen(s.at))}` : imp ? `Last updated from a ${imp.source === 'sync' ? 'sync' : 'Teamup file'} ${html(fmtWhen(imp.at))}` : 'No Teamup events yet';
-  return `<p class="status ${ok ? 'ok' : 'warn'}" id="sync-status">${ic('teamup')} <span><strong>${html(SYNC_TEXT[s.status] || 'Not synced yet')}</strong> · ${last}</span></p>`;
+  return `<p class="status ${ok ? 'ok' : 'warn'}" id="sync-status">${ic('teamup')} <span><strong>${html(SYNC_TEXT[s.status] || 'Not synced yet')}</strong> · ${last}${!ok && s.message ? `<br><small>${html(s.message)}</small>` : ''}</span></p>`;
 }
 
 // ---------- Teamup .ics import (Teamup stays the source; re-imports update, never duplicate) ----------

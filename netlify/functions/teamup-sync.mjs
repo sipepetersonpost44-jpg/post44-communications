@@ -14,12 +14,13 @@ export default async (req) => {
   try { const u = new URL(feed); if (u.protocol !== 'https:') throw new Error(); host = u.hostname; } catch { return json(500, { status: 'misconfigured', message: 'The Teamup feed address must be an https link.' }); }
   if (!/(^|\.)teamup\.com$/i.test(host)) return json(500, { status: 'misconfigured', message: 'The Teamup feed address must be a teamup.com link.' });
   let res;
-  try { res = await fetch(feed, { method: 'GET', headers: { accept: 'text/calendar' }, redirect: 'error', signal: AbortSignal.timeout(10000) }); }
+  try { res = await fetch(feed, { method: 'GET', headers: { accept: 'text/calendar' }, redirect: 'follow', signal: AbortSignal.timeout(10000) }); }
   catch { return json(502, { status: 'unreachable', message: 'Teamup did not respond. Try again, or use a manual file import.' }); }
-  if (!res.ok) return json(502, { status: 'teamup-error', message: `Teamup returned ${res.status}.` });
+  if (res.url && !/^https:\/\/([a-z0-9-]+\.)*teamup\.com\//i.test(res.url)) return json(502, { status: 'teamup-error', message: 'The Teamup link redirected outside teamup.com, so it was not used.' });
+  if (!res.ok) return json(502, { status: 'teamup-error', message: `Teamup returned ${res.status}. Check TEAMUP_ICS_FEED_URL is the iCalendar feed link (Teamup › Preferences › iCalendar feeds), usually https://ics.teamup.com/feed/…/….ics` });
   const text = await res.text();
   if (text.length > MAX_BYTES) return json(502, { status: 'teamup-error', message: 'The Teamup feed was larger than expected.' });
-  if (!/BEGIN:VCALENDAR/.test(text)) return json(502, { status: 'teamup-error', message: 'Teamup did not return calendar data.' });
+  if (!/BEGIN:VCALENDAR/.test(text)) return json(502, { status: 'teamup-error', message: 'That link opens a Teamup page, not calendar data. TEAMUP_ICS_FEED_URL must be the iCalendar feed link (Teamup › Preferences › iCalendar feeds), usually https://ics.teamup.com/feed/…/….ics' });
   return json(200, { status: 'ok', fetchedAt: new Date().toISOString(), events: (text.match(/BEGIN:VEVENT/g) || []).length, ics: text });
 };
 
