@@ -21,9 +21,9 @@ Settings (Netlify › Project configuration › Environment variables). Set them
 | `HANDOFF_MODE` | Hand-offs | Leave unset for test mode. Set to `live` only after the Make webhooks are approved and tested. |
 | `MAKE_API_KEY` | Hand-offs (live) | The key in the Make webhook keychain; sent as `x-make-apikey`. |
 | `MAKE_WEBHOOK_EMAIL`, `MAKE_WEBHOOK_FACEBOOK`, `MAKE_WEBHOOK_DRIVE` | Hand-offs (live) | Make webhook addresses (must be `https://hook.<zone>.make.com/...`). |
-| `COMMS_SHEET_ID` | Shared storage | The ID of the "Post 44 Comms Queue" Google Sheet (the long code in its web address between `/d/` and `/edit`). |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Shared storage | The service account's address (ends in `iam.gserviceaccount.com`). |
-| `GOOGLE_SERVICE_ACCOUNT_KEY` | Shared storage | The `private_key` value from the service account's JSON key file. Mark it **secret** in Netlify. |
+| `APPS_SCRIPT_URL` | Shared storage | The web-app link of the connector script inside the Comms Queue Sheet (`https://script.google.com/macros/s/.../exec`). |
+| `APPS_SCRIPT_SECRET` | Shared storage | A long phrase (16+ characters); the same value goes in the script's **Script properties** as `SECRET`. |
+| `COMMS_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_KEY` | Shared storage (alternative) | Only if a Google Cloud service account is used instead of the script. Post 44's Google Cloud organisation blocks key creation, so the script route is the one in use. |
 
 OptiSigns upload is defined but switched off until a test playlist exists and it has been tested.
 
@@ -62,13 +62,14 @@ Internal notes are never included in the email, the Facebook drafts, the Teamup 
 - Pictures stay on the computer they were added on until Drive picture storage is switched on (a Google service account can't own files in a personal Google Drive, so pictures will go through Make's Google connection).
 - Anyone who can open the Sheet can read internal notes on the `Workspace` tab. Share it only with officers.
 
-Setting up the Google service account (free, about 15 minutes, using the Post's Google account):
-1. console.cloud.google.com → create a project called "Post 44 workspace".
-2. APIs & Services → Library → enable **Google Sheets API**.
-3. IAM & Admin → Service accounts → Create (name "post44-workspace"); no roles needed.
-4. Open it → Keys → Add key → JSON. Keep the file private; delete it from your computer once the values are in Netlify.
-5. In the Comms Queue Sheet, Share → paste the service account's address → **Editor**.
-6. Put the three values in Netlify's environment variables (table above).
+Connecting the Sheet (about 5 minutes, signed in as the Post's Google account; no Google Cloud needed):
+1. Open the Comms Queue Sheet (the TEST copy for previews) → **Extensions › Apps Script**.
+2. Delete what's in the editor, paste the contents of `apps-script/Code.gs`, and click **Save**.
+3. **Project Settings** (gear) › **Script properties** › Add: `SECRET` = a long phrase. Put the same phrase in Netlify as `APPS_SCRIPT_SECRET`.
+4. **Deploy › New deployment** › type **Web app** › Execute as **Me** › Who has access **Anyone** › **Deploy**, and allow access when Google asks.
+5. Copy the **Web app URL** into Netlify as `APPS_SCRIPT_URL`.
+
+"Anyone" means anyone can reach the link, but the script refuses every request without the secret, can only touch the Sheet it lives in, and never deletes tabs or rows.
 
 ## Brand
 - Primary American Legion brand mark (`assets/american-legion-brandmark.png`, TAL-brand-primary-RGB as supplied, unchanged), locked up with "Sipe-Peterson / Post 44" following the Legion sub-branding guidelines (mark, thin rule, two-line label).

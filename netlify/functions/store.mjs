@@ -2,37 +2,32 @@
 //   GET                      → workspace records (Workspace tab) + Queue rows (no notes column)
 //   POST {action:'save'}     → save changed records; refuses a record someone else changed since you loaded it
 //   POST {action:'queue'}    → add or update one Queue row (the tab the Make publisher reads). Never marks anything Published.
-// Values are written RAW so nothing typed can become a spreadsheet formula.
+// Values are written as plain text so nothing typed can become a spreadsheet formula.
 import { json, checkKey } from '../lib/common.mjs';
-import { sheets, googleConfigured, GoogleError } from '../lib/google.mjs';
+import { sheetConfigured, GoogleError, tabs, addTab, get, put, batchPut, append } from '../lib/sheetdb.mjs';
 
 const WS = 'Workspace';
 const WS_HEAD = ['Key', 'Type', 'Data (JSON)', 'Updated at', 'Updated by'];
 const Q_COLS = ['rowId', 'type', 'created', 'date', 'title', 'datetime', 'location', 'draft', 'image', 'status', 'notes', 'publishedAt', 'postId', 'teamupId'];
 const KEY_RE = /^(settings|event|social|review):[A-Za-z0-9:_\-#@.]{1,120}$/;
 const QUEUE_STATUSES = ['Needs review', 'APPROVED - FACEBOOK', 'Skip'];
-const enc = (r) => encodeURIComponent(r);
 
 async function ensureWorkspaceTab() {
-  const meta = await sheets('?fields=sheets.properties.title');
-  if ((meta.sheets || []).some((s) => s.properties.title === WS)) return;
-  await sheets(':batchUpdate', { method: 'POST', body: { requests: [{ addSheet: { properties: { title: WS, gridProperties: { frozenRowCount: 1 } } } }] } });
-  await sheets(`/values/${enc(`${WS}!A1:E1`)}?valueInputOption=RAW`, { method: 'PUT', body: { values: [WS_HEAD] } });
+  if ((await tabs()).includes(WS)) return;
+  await addTab(WS, WS_HEAD);
 }
 async function readWorkspace() {
-  const r = await sheets(`/values/${enc(`${WS}!A2:E`)}`);
-  return (r.values || []).map((v, i) => ({ row: i + 2, key: v[0] || '', type: v[1] || '', data: v[2] ?? 'null', updatedAt: v[3] || '', updatedBy: v[4] || '' })).filter((x) => KEY_RE.test(x.key));
+  return (await get(`${WS}!A2:E`)).map((v, i) => ({ row: i + 2, key: v[0] || '', type: v[1] || '', data: v[2] ?? 'null', updatedAt: v[3] || '', updatedBy: v[4] || '' })).filter((x) => KEY_RE.test(x.key));
 }
 async function readQueue() {
-  const r = await sheets(`/values/${enc('Queue!A2:N')}`);
-  return (r.values || []).map((v, i) => ({ row: i + 2, ...Object.fromEntries(Q_COLS.map((c, j) => [c, v[j] ?? ''])) })).filter((x) => x.rowId);
+  return (await get('Queue!A2:N')).map((v, i) => ({ row: i + 2, ...Object.fromEntries(Q_COLS.map((c, j) => [c, v[j] ?? ''])) })).filter((x) => x.rowId);
 }
 const publicQueue = (q) => q.map(({ notes, ...rest }) => rest); // the human notes column stays in the Sheet
 
 function fail(e) {
   if (e instanceof GoogleError) {
-    if (e.stage === 'key' || e.stage === 'auth') return json(503, { status: 'not-configured', message: 'The Google service account settings are wrong or incomplete.' });
-    if (e.status === 403 || e.status === 404) return json(503, { status: 'no-access', message: 'The server can’t open the Comms Queue Sheet. Share it with the service account as Editor.' });
+    if (e.stage === 'key' || e.stage === 'auth') return json(503, { status: 'not-configured', message: 'The Sheet connection settings are wrong or incomplete (check the Apps Script link and secret).' });
+    if (e.status === 403 || e.status === 404) return json(503, { status: 'no-access', message: 'The server can’t open the Comms Queue Sheet. Check the Apps Script is deployed from the right Sheet (or, for a service account, that the Sheet is shared with it as Editor).' });
     return json(502, { status: 'google-error', message: `Google returned ${e.status}.` });
   }
   return json(502, { status: 'unreachable', message: 'Google did not respond. Your changes are still on this computer; try again.' });
@@ -40,7 +35,7 @@ function fail(e) {
 
 export default async (req) => {
   const auth = checkKey(req); if (!auth.ok) return json(auth.status, auth.body);
-  if (!googleConfigured()) return json(503, { status: 'not-configured', message: 'Shared storage is not set up on the server yet.' });
+  if (!sheetConfigured()) return json(503, { status: 'not-configured', message: 'Shared storage is not set up on the server yet.' });
   try {
     if (req.method === 'GET') {
       await ensureWorkspaceTab();
@@ -71,8 +66,8 @@ export default async (req) => {
         if (cur) updates.push({ range: `${WS}!A${cur.row}:E${cur.row}`, values: [row] }); else appends.push(row);
         saved.push({ key: r.key, updatedAt: now });
       }
-      if (updates.length) await sheets('/values:batchUpdate', { method: 'POST', body: { valueInputOption: 'RAW', data: updates } });
-      if (appends.length) await sheets(`/values/${enc(`${WS}!A:E`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { method: 'POST', body: { values: appends } });
+      if (updates.length) await batchPut(updates);
+      if (appends.length) await append(WS, 'E', appends);
       return json(200, { status: 'ok', saved, conflicts });
     }
 
@@ -88,8 +83,8 @@ export default async (req) => {
       const stamp = new Date().toLocaleString('en-US', { timeZone: 'America/Phoenix', dateStyle: 'medium', timeStyle: 'short' });
       const note = it.status === 'APPROVED - FACEBOOK' ? `Approved in workspace by ${by}, ${stamp}` : '';
       const row = [it.rowId, String(it.type || '').slice(0, 60), cur?.created || stamp, String(it.date || '').slice(0, 40), String(it.title || '').slice(0, 120), String(it.datetime || '').slice(0, 60), String(it.location || '').slice(0, 120), draft, cur?.image || '', it.status, [cur?.notes, note].filter(Boolean).join('\n'), cur?.publishedAt || '', cur?.postId || '', String(it.teamupId || '').slice(0, 200)];
-      if (cur) await sheets(`/values/${enc(`Queue!A${cur.row}:N${cur.row}`)}?valueInputOption=RAW`, { method: 'PUT', body: { values: [row] } });
-      else await sheets(`/values/${enc('Queue!A:N')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { method: 'POST', body: { values: [row] } });
+      if (cur) await put(`Queue!A${cur.row}:N${cur.row}`, [row]);
+      else await append('Queue', 'N', [row]);
       return json(200, { status: 'ok', rowId: it.rowId, queueStatus: it.status });
     }
     return json(400, { status: 'error', message: 'Unknown action.' });
