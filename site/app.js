@@ -752,6 +752,8 @@ let pulling = false;
 async function pullShared(quiet) {
   if (!workspaceKey()) return;
   pulling = true; const r = await callServer('/api/store'); pulling = false;
+  // Shared storage simply not set up on this site yet is "off", not a fault. A wrong secret or link still shows as a problem.
+  if (r.status === 'not-configured' && /not set up on the server yet/i.test(r.message || '')) { shared = { status: 'off', at: '', message: '' }; render(); return; }
   if (r.status !== 'ok') { shared = { status: r.status, at: shared.at, message: r.message || '' }; render(); if (!quiet) notice(SHARED_TEXT[r.status] || 'Shared storage unavailable.'); return; }
   const p = cur(); let changed = 0;
   for (const rec of r.records || []) {
