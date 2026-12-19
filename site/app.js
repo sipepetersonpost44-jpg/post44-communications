@@ -60,7 +60,7 @@ for (const p of Object.values(db.posts)) {
   if (p.place === 'Post') p.place = `Post ${p.number}`;
   if (p.id === 'post44') { p.address ||= '7145 E. 2nd Street, Scottsdale, AZ 85251'; p.website ||= 'https://azpost44.org'; }
   p.address ??= ''; p.review ??= {}; p.brandmark ??= ''; p.lastImport ??= null; p.social ??= {};
-  for (const e of p.events) { e.cancelledDates ??= []; }
+  for (const e of p.events) { e.cancelledDates ??= []; for (const k of ['title', 'details', 'location']) if (/&(#\d+|#x[0-9a-f]+|[a-z]+);|<\/?(p|br|div)\b/i.test(e[k] || '')) e[k] = plainText(e[k]).trim(); }
 }
 
 let page = 'home', editing = null, imageTarget = null;
@@ -314,7 +314,22 @@ function syncLine(p) {
 }
 
 // ---------- Teamup .ics import (Teamup stays the source; re-imports update, never duplicate) ----------
-function icsUnescape(v) { return String(v || '').replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1').trim(); }
+// Teamup descriptions can hold HTML (<p>, <br>, &amp;). Posts and emails need plain words: "Bacon & Eggs", never "Bacon &amp; Eggs".
+function plainText(t) {
+  // kept inside so it also works when saved data is cleaned at start-up
+  const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', ndash: '–', mdash: '—', hellip: '…' };
+  const ENT_RE = /&(#\d+|#x[0-9a-f]+|[a-z]+);/gi;
+  let s = String(t || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6])>/gi, '\n').replace(/<li[^>]*>/gi, '• ').replace(/<[^>]+>/g, '');
+  for (let i = 0; i < 3 && /&(#\d+|#x[0-9a-f]+|[a-z]+);/i.test(s); i++) { // twice-encoded text (&amp;amp;) needs a second pass
+    s = s.replace(ENT_RE, (m, e) => {
+      if (e[0] !== '#') return ENT[e.toLowerCase()] ?? m;
+      const hex = e[1].toLowerCase() === 'x', n = parseInt(e.slice(hex ? 2 : 1), hex ? 16 : 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+    });
+  }
+  return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+}
+function icsUnescape(v) { return plainText(String(v || '').replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1')).trim(); }
 function icsDate(value, params) {
   // Returns { date: 'YYYY-MM-DD', time: 'HH:MM' | '' } in Arizona time.
   const m = String(value).match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/);
@@ -489,7 +504,7 @@ function renderSocial() {
   <div class="panel weekbar">${btn('← Previous week', 'prev-week', 'secondary')}<strong>Week of ${html(fmtShort(ws))}</strong>${btn('Next week →', 'next-week', 'secondary')}</div>
   ${days.map((d) => { const s = socialDraft(p, d); const img = occurrences(p, d, d).find((e) => channelOn(e, 'social') && e.image && e.imageOk); return `<section class="panel day ${d === todayAz() ? 'today' : ''}">
     <div class="dayhead"><h2>${html(fmtLong(d))}${d === todayAz() ? ' <span class="chip">Today</span>' : ''}</h2>
-      <label>Status <select data-social-status="${d}"><option value="draft" ${s.status === 'draft' ? 'selected' : ''}>Draft</option><option value="scheduled" ${s.status === 'scheduled' ? 'selected' : ''}>Scheduled</option><option value="posted" ${s.status === 'posted' ? 'selected' : ''}>Posted</option></select></label></div>
+${qOn ? '' : `<label>Status <select data-social-status="${d}"><option value="draft" ${s.status === 'draft' ? 'selected' : ''}>Draft</option><option value="scheduled" ${s.status === 'scheduled' ? 'selected' : ''}>Scheduled</option><option value="posted" ${s.status === 'posted' ? 'selected' : ''}>Posted</option></select></label>`}</div>
     <textarea data-social-text="${d}" rows="5" aria-label="Facebook post for ${html(fmtLong(d))}" placeholder="No event to promote. Write something, or leave blank.">${html(s.text)}</textarea>
     <div class="controls"><span class="hint">${s.auto ? 'Drafted from your events. Edit freely.' : 'Your edited version.'}${img ? ' Picture available from the event.' : ''}</span><div>${s.auto ? '' : `<button class="quiet" data-social-reset="${d}">Use automatic draft</button>`}<button class="secondary" data-social-copy="${d}">Copy</button></div></div>
     ${qOn ? (() => { const q = queueFor(`FBDAY-${d}`), st = q?.status || ''; return `<div class="queue-row"><span class="qstatus ${st === 'Published' ? 'done' : st === 'APPROVED - FACEBOOK' ? 'approved' : st ? 'review' : ''}">${st === 'Published' ? 'Done' : st === 'APPROVED - FACEBOOK' ? 'Approved' : 'To do'}${st === 'Published' && q.publishedAt ? ` · ${html(q.publishedAt)}` : ''}</span>${st === 'Published' ? '' : st === 'APPROVED - FACEBOOK' ? `<button class="secondary" data-queue-review="${d}">Undo approval</button>` : `<button class="primary" data-queue-approve="${d}">Approve</button>`}</div>`; })() : ''}
