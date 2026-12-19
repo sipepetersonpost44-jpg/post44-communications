@@ -1,6 +1,8 @@
 'use strict';
 import { AUDIENCES, classifyAudience, permitted, cleanTitle, publicCopy, cleanCopy, draftIssue, occurrenceKey } from './editorial.mjs';
-import { brandEmail, announcementRows, announcementIssue, paragraphs, emailSection, emailEventCard, emailFeature, dateRangeLabel, previewEmail } from './email-template.mjs';
+import { brandEmail, announcementRows, announcementIssue, paragraphs, emailSection, emailEventCard, emailFeature, dateRangeLabel, previewEmail, safeHttps } from './email-template.mjs';
+import { WEBSITE_KINDS, websiteEligible, websiteIssue, websiteTarget, websiteContent, websitePreview, websiteRecordKey, websiteFingerprint } from './website-editor.mjs';
+import { IMAGE_PROFILES, optimizeImage, sizeLabel, reduction } from './image-optimizer.mjs';
 // American Legion Sipe-Peterson Post 44 communications workspace. Powered by The Sensible Plan.
 // Teamup is the source of event facts. Workspace data (pictures, channels, notes, drafts) stays in this browser
 // under its own key until a shared store is approved. Member-facing outputs carry only Post 44 branding.
@@ -66,7 +68,7 @@ for (const p of Object.values(db.posts)) {
 }
 
 let page = 'home', editing = null, imageTarget = null;
-const view = { calFrom: '', calTo: '', emailFrom: '', emailTo: '', emailMode: 'weekly', announcementId: '', socialWeek: '', signDays: 7, eventWindow: '30', eventFilter: 'all' };
+const view = { calFrom: '', calTo: '', emailFrom: '', emailTo: '', emailMode: 'weekly', announcementId: '', websiteId: '', socialWeek: '', signDays: 7, eventWindow: '30', eventFilter: 'all' };
 
 function cur() { return db.posts[db.selected]; }
 function save() {
@@ -131,7 +133,7 @@ function applyBrand() {
   document.title = `${TITLES[page] || 'This Week'} · American Legion ${p.name}`;
   document.querySelectorAll('.sidebar [data-page]').forEach((b) => { b.classList.toggle('active', b.dataset.page === page); if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
-const TITLES = { home: 'This Week', events: 'Events', calendar: 'Teamup', email: 'Member Email', social: 'Facebook', graphics: 'Graphics', signage: 'Signage', setup: 'Post Setup' };
+const TITLES = { home: 'This Week', events: 'Events', calendar: 'Teamup', email: 'Member Email', social: 'Facebook', website: 'Website', graphics: 'Graphics', signage: 'Signage', setup: 'Post Setup' };
 const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-${n}"></use></svg>`;
 function head(eyebrow, title, desc = '', right = '') {
   return `<div class="pagehead"><div><p class="eyebrow">${html(eyebrow)}</p><h1>${html(title)}</h1>${desc ? `<p class="lede">${desc}</p>` : ''}</div>${right}</div>`;
@@ -146,6 +148,7 @@ function render() {
     : page === 'calendar' ? renderCalendar()
     : page === 'email' ? renderEmail()
     : page === 'social' ? renderSocial()
+    : page === 'website' ? renderWebsite()
     : page === 'graphics' ? renderGraphics()
     : page === 'signage' ? renderSignage()
     : page === 'setup' ? renderSetup()
@@ -155,9 +158,9 @@ function render() {
   if(page==='events'&&editing!==null) showAssetPreview();
   // UI restrictions complement, but never replace, server role checks.
   if(!canEdit()) {
-    m.querySelectorAll('#event-form input,#event-form select,#event-form textarea,#event-form button[type=submit], [data-action=add-event],[data-action=delete-event],[data-action=event-image],[data-action=drive-list],[data-action=drive-choose],[data-action=drive-upload],[data-action=sync-teamup],[data-action=import-teamup],[data-action=export-teamup], [data-social-text],[data-social-status],[data-social-reset], [data-queue-review],#email-intro,#email-featured,#email-save1,#email-save2,[data-announcement-field],[data-action=new-announcement]').forEach(el=>el.disabled=true);
+    m.querySelectorAll('#event-form input,#event-form select,#event-form textarea,#event-form button[type=submit], [data-action=add-event],[data-action=delete-event],[data-action=event-image],[data-action=drive-list],[data-action=drive-choose],[data-action=drive-upload],[data-action=sync-teamup],[data-action=import-teamup],[data-action=export-teamup], [data-social-text],[data-social-status],[data-social-reset], [data-queue-review],#email-intro,#email-featured,#email-save1,#email-save2,[data-announcement-field],[data-action=new-announcement], [data-website-field], [data-action=website-new], [data-action=website-use-event], #website-event').forEach(el=>el.disabled=true);
   }
-  if(!canReview()) m.querySelectorAll('[data-action=mark-reviewed],[data-queue-approve],#review-by,#review-ok').forEach(el=>el.disabled=true);
+  if(!canReview()) m.querySelectorAll('[data-action=mark-reviewed],[data-queue-approve],#review-by,#review-ok,[data-action=website-review],#website-review-by,#website-review-ok').forEach(el=>el.disabled=true);
   if(!canSend()) m.querySelectorAll('[data-action=handoff-email],[data-queue-approve]').forEach(el=>el.disabled=true);
   if(!isAdmin()) m.querySelectorAll('#setup-form input,#setup-form button,[data-action=post-brandmark],[data-action=add-post],[data-action=backup],[data-action=restore]').forEach(el=>el.disabled=true);
 
@@ -167,7 +170,7 @@ function render() {
 function renderHome() {
   const p = cur(), today = todayAz(), week = occurrences(p, today, dayAdd(today, 6)).filter(e=>channelOn(e,'email')).map(outward);
   const draft = socialDraft(p, today), imp = p.lastImport;
-  return `${head('BEST DAMN POST IN THE WEST', p.newsletterTitle, `${html(fmtLong(today))}. Events come from Teamup; this workspace turns them into the member email, Facebook posts, graphics and screens.`)}
+  return `${head('BEST DAMN POST IN THE WEST', p.newsletterTitle, `${html(fmtLong(today))}. Events come from Teamup; this workspace turns them into the member email, Facebook posts, website updates, graphics and screens.`)}
   ${syncLine(p)}${sharedLine()}<p class="status"><strong>${html(roleText())}</strong> · ${access.handoffMode==='live'?'Approved handoffs enabled':'Test mode: no live email or Facebook handoffs'}</p>${!imp ? `<p class="hint"><button class="linklike" data-page="calendar">Bring in events from Teamup</button></p>` : ''}
   <div class="cards">
     <div class="card"><strong>${week.filter(live).length}</strong><span>events in the next 7 days</span></div>
@@ -190,10 +193,10 @@ function renderEvents() {
   <div class="panel">${list.length ? list.map((e) => `<div class="eventrow ${e.status === 'cancelled' ? 'is-cancelled' : ''}">
     ${e.image && e.imageOk ? `<img class="thumb" src="${html(e.image)}" alt="">` : '<div class="thumb empty" aria-hidden="true"></div>'}
     <div class="event-main"><small>${html(fmtShort(e.date))}${e.start ? ' · ' + html(timeText(e)) : ''}${e.repeat ? ' · ' + repeatText(e) : ''}</small><strong>${html(cleanTitle(e))}</strong>
-      <div class="chips"><span class="chip ${['internal','review'].includes(classifyAudience(e))?'warn':''}">${html(AUDIENCES[classifyAudience(e)])}</span>${e.teamupUid ? `<span class="chip src">${ic('lock')}From Teamup</span>` : e.sentToTeamup ? '<span class="chip">Sent to Teamup, waiting for import</span>' : '<span class="chip warn">Not in Teamup yet</span>'}${e.missingFromTeamup ? '<span class="tag cancel">Not in latest Teamup file</span>' : ''}${e.status === 'cancelled' ? '<span class="tag cancel">Cancelled</span>' : ''}${(e.cancelledDates || []).length ? `<span class="tag cancel">${e.cancelledDates.length} date(s) cancelled</span>` : ''}${e.status === 'tentative' ? '<span class="tag">Needs confirming</span>' : ''}${['email', 'social', 'signage'].filter((c) => channelOn(e, c)).map((c) => `<span class="chip">${CHANNEL[c]}</span>`).join('')}${e.notes ? '<span class="chip internal">Internal notes</span>' : ''}</div></div>
+      <div class="chips"><span class="chip ${['internal','review'].includes(classifyAudience(e))?'warn':''}">${html(AUDIENCES[classifyAudience(e)])}</span>${e.teamupUid ? `<span class="chip src">${ic('lock')}From Teamup</span>` : e.sentToTeamup ? '<span class="chip">Sent to Teamup, waiting for import</span>' : '<span class="chip warn">Not in Teamup yet</span>'}${e.missingFromTeamup ? '<span class="tag cancel">Not in latest Teamup file</span>' : ''}${e.status === 'cancelled' ? '<span class="tag cancel">Cancelled</span>' : ''}${(e.cancelledDates || []).length ? `<span class="tag cancel">${e.cancelledDates.length} date(s) cancelled</span>` : ''}${e.status === 'tentative' ? '<span class="tag">Needs confirming</span>' : ''}${['email', 'social', 'website', 'signage'].filter((c) => channelOn(e, c)).map((c) => `<span class="chip">${CHANNEL[c]}</span>`).join('')}${e.notes ? '<span class="chip internal">Internal notes</span>' : ''}</div></div>
     <button class="secondary small" data-edit="${html(e.id)}">${ic('events')}Open</button></div>`).join('') : `<p>No events yet. Bring them in from Teamup first.</p>${btn(ic('teamup') + 'Go to Teamup import', 'goto-calendar')}`}</div>`;
 }
-const CHANNEL = { calendar: 'Teamup', email: 'Email', social: 'Facebook', signage: 'Signage' };
+const CHANNEL = { calendar: 'Teamup', email: 'Email', social: 'Facebook', website:'Website', signage: 'Signage' };
 function renderEditor() {
   const p = cur();
   const e = draft || p.events.find((x) => x.id === editing) || { date: todayAz(), title: '', start: '', end: '', location: '', details: '', category: 'Other', status: 'confirmed', repeat: '', channels: {}, notes: '', image: '', imageOk: false, cancelledDates: [] };
@@ -219,7 +222,7 @@ function renderEditor() {
     <label class="field">Status<select name="status"><option value="confirmed" ${e.status === 'confirmed' ? 'selected' : ''}>Confirmed</option><option value="tentative" ${e.status === 'tentative' ? 'selected' : ''}>Needs confirming</option><option value="cancelled" ${e.status === 'cancelled' ? 'selected' : ''}>Cancelled${e.repeat ? ' (every date)' : ''}</option></select></label>
     ${upcoming.length ? `<fieldset class="cancel-dates"><legend>${ic('cancel')}Cancel a single date</legend><p class="hint">Tick a date to show it as cancelled in the email, on Facebook and on the screens. Also remove it in Teamup.</p>${upcoming.map((d) => `<label><input type="checkbox" name="cx-${d}" ${(e.cancelledDates || []).includes(d) ? 'checked' : ''}> ${html(fmtShort(d))}</label>`).join('')}</fieldset>` : ''}
     <fieldset class="channels"><legend>Where should this event appear?</legend>
-      ${['calendar', 'email', 'social', 'signage'].map((c) => `<label><input type="checkbox" name="ch-${c}" ${e.channels?.[c] !== false ? 'checked' : ''} ${c === 'calendar' && fromTeamup ? 'disabled checked' : ''}> ${CHANNEL_LONG[c]}${c === 'calendar' && fromTeamup ? ' (already there)' : ''}</label>`).join('')}
+      ${['calendar', 'email', 'social', 'website', 'signage'].map((c) => `<label><input type="checkbox" name="ch-${c}" ${e.channels?.[c] !== false ? 'checked' : ''} ${c === 'calendar' && fromTeamup ? 'disabled checked' : ''}> ${CHANNEL_LONG[c]}${c === 'calendar' && fromTeamup ? ' (already there)' : ''}</label>`).join('')}
     </fieldset>
     <div class="imagebox"><div>${e.assetId?`<div id="asset-preview" data-asset="${html(e.assetId)}"><p class="hint">Shared artwork: ${html(e.assetName||'Drive graphic')}</p></div>`:e.image?`<img src="${html(e.image)}" alt="Event picture">`:'<p class="hint">No picture yet. Reuse an approved Post 44 graphic or add a photo.</p>'}</div>
       <div>${btn(ic('upload')+(e.image||e.assetId?'Change picture':'Add a picture'),'event-image','secondary')}${btn('Browse shared Drive artwork','drive-list','secondary')}
@@ -233,7 +236,7 @@ function renderEditor() {
     <div class="controls">${btn('Cancel', 'cancel-edit', 'secondary')}<div>${editing && !fromTeamup ? btn('Delete Event', 'delete-event', 'danger') : ''} <button class="primary" type="submit">Save</button></div></div>
   </form>`;
 }
-const CHANNEL_LONG = { calendar: 'Teamup calendar', email: 'Member email', social: 'Facebook posts', signage: 'Digital signage' };
+const CHANNEL_LONG = { calendar: 'Teamup calendar', email: 'Member email', social: 'Facebook posts', website:'Public website', signage: 'Digital signage' };
 let pendingImage = undefined; // picture chosen while editing, saved with the event
 let draft = null; // unsaved form values kept while a picture is being chosen
 
@@ -454,7 +457,7 @@ ${field('Headline','headline',120,'Christmas at Post 44')}
 ${field('Subheading (optional)','subheading',160,'Date, time or short introduction')}
 <label class="field">Message<textarea data-announcement-field="body" rows="7" maxlength="5000" placeholder="Type or paste your message here. Blank lines make new paragraphs.">${html(ed.body||'')}</textarea></label>
 <details class="howto" ${ed.imageUrl||ed.ctaUrl?'open':''}><summary>Optional image or button</summary>
-<p class="hint">Use a publicly accessible HTTPS image from the Constant Contact library, not a private Drive link.</p>
+<p class="hint">Use a publicly accessible HTTPS image from the Constant Contact library, not a private Drive link. Optimise images before uploading.</p>${btn('Open Image Optimiser','goto-optimizer','secondary')}
 ${field('Image URL','imageUrl',1000,'https://','url')}${field('Image description (alt text)','imageAlt',180,'Describe the image')}
 ${field('Button text','ctaLabel',60,'View event details')}${field('Button link','ctaUrl',1000,'https://','url')}</details>
 <p class="hint">The existing Constant Contact banner, colours, contact details and footer are built in. Your text is saved as a draft.</p>`;
@@ -488,6 +491,72 @@ function renderEmail() {
   <section class="preview"><h2>Preview</h2><iframe title="Email preview" id="email-frame" srcdoc="${html(previewEmail(emailHtml(p)))}"></iframe></section>`;
 }
 
+// ---------- website content editor ----------
+function websiteKeys(p){return Object.keys(p.editorial||{}).filter(k=>k.startsWith('website-')).reverse();}
+function websiteKey(p){if(!view.websiteId)view.websiteId=websiteKeys(p)[0]||websiteRecordKey(uid());return view.websiteId;}
+function websiteDraft(p){return (p.editorial||{})[websiteKey(p)]||{kind:'news'};}
+function websiteEvents(p){return occurrences(p,todayAz(),dayAdd(todayAz(),90)).filter(websiteEligible);}
+function websiteSourceVersion(p,d){
+  if(!d.sourceKey)return '';
+  const e=websiteEvents(p).find(e=>occurrenceKey(e)===d.sourceKey);
+  return e?JSON.stringify([cleanTitle(e),e.date,e.start,e.end,e.location,publicCopy(e),e.imageOk,e.emailImageUrl]):'missing';
+}
+function websiteValidation(p,d=websiteDraft(p)){
+  const issue=websiteIssue(d,p.events,p.website);
+  if(issue)return issue;
+  if(d.sourceKey&&websiteSourceVersion(p,d)!==d.sourceVersion)return 'The source Teamup event changed or is no longer public. Refresh it from Teamup before reviewing.';
+  return '';
+}
+function saveWebsite(p,changes){const key=websiteKey(p);(p.editorial||={})[key]={...websiteDraft(p),...changes};save();}
+function websiteReview(p){
+  const d=websiteDraft(p),r=(p.review||{})[websiteKey(p)];
+  return !websiteValidation(p,d)&&r&&r.hash===hashText(websiteFingerprint(d,p.website,websiteSourceVersion(p,d)))?r:null;
+}
+function websiteReviewPanel(p){
+  const r=websiteReview(p),issue=websiteValidation(p);
+  return `<h2>Review website content</h2>${r?`<p class="status ok">Reviewed by ${html(r.by)} · ${html(fmtWhen(r.at))}. Editing the content clears this review.</p>`:`<p class="hint" id="website-validation">${html(issue)}</p><label class="field">Reviewed by<input id="website-review-by" maxlength="60" placeholder="Officer name"></label><label class="check"><input type="checkbox" id="website-review-ok"> I have checked the public content, dates, links and image rights.</label>${btn('Mark as Reviewed','website-review','secondary',issue||!canReview()?'disabled':'')}`}`;
+}
+function websiteField(d,label,key,max=180,placeholder='',type='text'){return `<label class="field">${html(label)}<input type="${type}" data-website-field="${key}" maxlength="${max}" placeholder="${html(placeholder)}" value="${html(d[key]||'')}"></label>`;}
+function renderWebsite(){
+  const p=cur(),d=websiteDraft(p),key=websiteKey(p),keys=websiteKeys(p),r=websiteReview(p),events=websiteEvents(p);
+  const kind=d.kind||'news',selected=keys.includes(key);
+  return `${head('WEBSITE', 'Website', 'Prepare updates to the existing Post 44 website. Nothing is published automatically.')}
+  <div class="panel">
+  <div class="controls"><a href="${html(safeHttps(p.website)||'https://azpost44.org/')}" target="_blank" rel="noopener noreferrer">View website</a><a href="https://azpost44.org/wp-admin/" target="_blank" rel="noopener noreferrer">Open WordPress editor</a></div>
+  <p class="status">Draft workspace only · WordPress publishing is not connected.</p>
+  <div class="controls"><label class="field" style="flex:1">Saved website drafts<select id="website-drafts">${selected?'':`<option value="${html(key)}" selected>New website draft</option>`}${keys.map(k=>`<option value="${html(k)}" ${k===key?'selected':''}>${html(p.editorial[k].title||'Untitled website draft')}</option>`).join('')}</select></label>${btn('New website draft','website-new','secondary')}</div>
+  <label class="field">What are you editing?<select data-website-field="kind">${Object.entries(WEBSITE_KINDS).map(([v,t])=>`<option value="${v}" ${v===kind?'selected':''}>${html(t)}</option>`).join('')}</select></label>
+  ${kind==='page'?websiteField(d,'Existing page or post URL','pageUrl',500,'https://azpost44.org/…','url'):''}
+  <details class="howto"><summary>Use a public Teamup event</summary><div class="grid2"><label class="field">Confirmed public events<select id="website-event"><option value="">Choose an event</option>${events.map(e=>`<option value="${html(occurrenceKey(e))}" ${d.sourceKey===occurrenceKey(e)?'selected':''}>${html(fmtShort(e.date)+' · '+cleanTitle(e))}</option>`).join('')}</select></label></div>${btn('Use event details','website-use-event','secondary')}<p class="hint">Only confirmed public events appear here. Reusing an event updates this draft, not Teamup.</p></details>
+  ${websiteField(d,'Headline','title',160,'e.g. Christmas at Post 44')}
+  <label class="field">Website text<textarea data-website-field="body" rows="8" maxlength="12000" placeholder="Write or paste public-facing text. Blank lines start new paragraphs.">${html(d.body||'')}</textarea></label>
+  <details class="howto" ${d.imageUrl||d.ctaUrl?'open':''}><summary>Image and link (optional)</summary>
+  <p class="hint">Use the WordPress media library or another public, approved image URL. Compress graphics first.</p>
+  ${btn('Open Image Optimiser','goto-optimizer','secondary')}
+  ${websiteField(d,'Image URL','imageUrl',1000,'https://','url')}${websiteField(d,'Image alt text','imageAlt',180,'Describe the image')}
+  ${websiteField(d,'Button or link label','ctaLabel',80,'View event details')}${websiteField(d,'Button link','ctaUrl',1000,'https://','url')}</details>
+  <div id="website-review" class="review ${r?'done':''}">${websiteReviewPanel(p)}</div>
+  <div class="controls">${btn(ic('copy')+'Copy Website HTML','website-copy','secondary',r?'':'disabled')}${btn(ic('download')+'Download Content','website-download','secondary',r?'':'disabled')}</div>
+  <p class="hint">After review, copy the content into the relevant WordPress page or new post. An authorised website editor handles publishing.</p>
+  </div><section class="preview"><h2>Website content preview</h2><iframe title="Website content preview" id="website-frame" sandbox="" srcdoc="${html(websitePreview(d,p))}"></iframe></section>`;
+}
+function refreshWebsitePreview(p){
+  const d=websiteDraft(p),r=websiteReview(p),box=$('#website-review'),issue=websiteValidation(p);
+  const frame=$('#website-frame');if(frame)frame.srcdoc=websitePreview(d,p);
+  if(box&&box.classList.contains('done')!==!!r){box.classList.toggle('done',!!r);box.innerHTML=websiteReviewPanel(p);if(!canReview())box.querySelectorAll('input,button').forEach(el=>el.disabled=true);}
+  const validation=$('#website-validation');if(validation)validation.textContent=issue;
+  const mark=$('[data-action=website-review]');if(mark)mark.disabled=!!issue||!canReview();
+  for(const a of ['website-copy','website-download']){const b=$('[data-action='+a+']');if(b)b.disabled=!r;}
+  const selected=$('#website-drafts')?.selectedOptions[0];if(selected)selected.textContent=d.title||'Untitled website draft';
+}
+function useWebsiteEvent(p){
+  if(!canEdit())return;
+  const e=websiteEvents(p).find(e=>occurrenceKey(e)===$('#website-event')?.value);
+  if(!e){notice('Choose a confirmed public event.');return;}
+  const d=websiteDraft(p);if(d.body&&!confirm('Replace the current draft text with this event’s public details?'))return;
+  const sourceKey=occurrenceKey(e);
+  saveWebsite(p,{title:cleanTitle(e),body:[fmtLong(e.date),timeText(e),e.location,publicCopy(e)].filter(Boolean).join('\n\n'),sourceKey,sourceVersion:websiteSourceVersion(p,{sourceKey}),imageUrl:e.imageOk?e.emailImageUrl||'':'',imageAlt:e.imageOk&&e.emailImageUrl?cleanTitle(e):''});render();notice('Public Teamup details added to the website draft.');
+}
 // ---------- Facebook ----------
 function socialDraft(p, date) {
   const saved = p.social[date];
@@ -619,12 +688,42 @@ async function playSlides() {
 }
 function stopSlides() { clearInterval(slideTimer); slideTimer = null; const box = $('#slideshow'); box.hidden = true; box.innerHTML = ''; if (document.fullscreenElement) document.exitFullscreen?.(); }
 function gfxEvents(p) { const t = todayAz(); return occurrences(p, t, dayAdd(t, 60)).filter(e=>eligible(e,'social')||eligible(e,'signage')).map(outward); }
+// ---------- image optimiser ----------
+const opt={source:null,name:'',profile:'email',result:null,preview:'',files:null,status:'',running:false};
+function optimizerPanel(){
+  const r=opt.result,fmt=opt.profile;
+  return `<section class="panel" id="image-optimizer"><h2>Image Optimiser</h2><p class="hint">Create smaller, channel-ready copies. Finished artwork is fitted at its original aspect ratio; logos, text and original files are not altered.</p>
+  <label class="field">Optimize for<select id="opt-profile">${Object.entries(IMAGE_PROFILES).map(([k,v])=>`<option value="${k}" ${k===fmt?'selected':''}>${html(v.label)}</option>`).join('')}</select></label>
+  <label class="field">Choose a PNG, JPEG or WebP<input type="file" id="opt-file" accept="image/png,image/jpeg,image/webp"></label>
+  ${btn('Browse shared artwork','optimizer-browse','secondary')}
+  ${opt.files?`<label class="field">Shared artwork<select id="opt-drive"><option value="">Select a file</option>${opt.files.map(f=>`<option value="${html(f.id)}">${html(f.name)} · ${sizeLabel(f.size||0)}</option>`).join('')}</select></label>${btn('Optimise selected file','optimizer-drive','secondary')}`:''}
+  ${opt.status?`<p class="hint" role="status">${html(opt.status)}</p>`:''}
+  ${r?`<div class="grid2"><figure style="margin:0"><img src="${html(opt.preview)}" alt="Optimised preview of ${html(opt.name)}" style="max-width:100%;max-height:380px;object-fit:contain" loading="lazy"></figure><div><h3>${html(opt.name)}</h3><p><strong>${sizeLabel(r.originalBytes)} → ${sizeLabel(r.bytes)}</strong> · ${reduction(r.originalBytes,r.bytes)>0?reduction(r.originalBytes,r.bytes)+'% smaller':'No size saving at this setting'}</p><p>${r.originalWidth} × ${r.originalHeight} → ${r.width} × ${r.height} pixels</p>${btn(ic('download')+'Download optimised '+r.ext.toUpperCase(),'optimizer-download','primary')}</div></div>`:''}
+  <p class="hint">Upload email JPEGs to <a href="https://app.constantcontact.com/pages/legacy/mlui/home" target="_blank" rel="noopener noreferrer">Constant Contact Library</a>. Upload website WebP files to WordPress Media. Paste the public media URL into the draft.</p></section>`;
+}
+function renderOptimizer(){const el=$('#image-optimizer');if(el)el.outerHTML=optimizerPanel();}
+async function runOptimizer(blob,name){
+  if(opt.running)return;
+  opt.running=true;opt.source=blob;opt.name=name;opt.result=null;if(opt.preview)URL.revokeObjectURL(opt.preview);opt.preview='';opt.status='Optimising…';renderOptimizer();
+  const selected=opt.profile;
+  try{const r=await optimizeImage(blob,selected);opt.result=r;opt.preview=URL.createObjectURL(r.blob);opt.status='Ready to download.';}catch(e){opt.status=e.message||'Unable to optimise this file.';}
+  opt.running=false;renderOptimizer();
+  if(selected!==opt.profile&&opt.source)runOptimizer(opt.source,opt.name);
+}
+async function browseOptimizer(){
+  const r=await callServer('/api/assets');opt.files=r.status==='ok'?r.files||[]:null;opt.status=r.status==='ok'?'Choose a shared image.':r.message||'The shared folder is unavailable.';renderOptimizer();
+}
+async function optimizeDrive(){
+  const id=$('#opt-drive')?.value,f=opt.files?.find(x=>x.id===id);if(!f){notice('Choose a shared image.');return;}
+  opt.status='Loading shared artwork…';renderOptimizer();
+  try{const r=await fetch('/api/assets?id='+encodeURIComponent(id),{headers:{'x-workspace-key':workspaceKey()}});if(!r.ok)throw Error('Shared artwork could not be opened.');await runOptimizer(await r.blob(),f.name);}catch(e){opt.status=e.message;renderOptimizer();}
+}
 function renderGraphics() {
   const p = cur(), evs = gfxEvents(p);
-  if (!evs.length) return `${head('GRAPHICS', 'Graphics', 'Matching pictures for Facebook, Teamup and the screens, made from one event.')}<p class="panel">No confirmed events in the next 45 days.</p>`;
+  if (!evs.length) return `${head('GRAPHICS', 'Graphics', 'Matching pictures for Facebook, Teamup and the screens, made from one event.')}<p class="panel">No confirmed events in the next 45 days.</p>${optimizerPanel()}`;
   const sel = evs.find((e) => e.id + '|' + e.date === view.gfx) || evs[0]; view.gfx = sel.id + '|' + sel.date;
   return `${head('GRAPHICS', 'Graphics', 'Matching pictures for Facebook, Teamup and the screens, made from one event. Check each one, then download.')}
-  <div class="panel"><label class="field">Event<select id="gfx-event">${evs.map((e) => `<option value="${html(e.id + '|' + e.date)}" ${e === sel ? 'selected' : ''}>${html(fmtShort(e.date))} · ${html(e.title)}${e.cancelled ? ' (cancelled)' : ''}</option>`).join('')}</select></label>
+  ${optimizerPanel()}<div class="panel"><label class="field">Event<select id="gfx-event">${evs.map((e) => `<option value="${html(e.id + '|' + e.date)}" ${e === sel ? 'selected' : ''}>${html(fmtShort(e.date))} · ${html(e.title)}${e.cancelled ? ' (cancelled)' : ''}</option>`).join('')}</select></label>
   ${!(p.brandmark || markReady) ? `<p class="status warn">${ic('lock')} The approved American Legion brand mark hasn’t been added yet, so graphics show the Post name in text. Check the brand mark under Post Setup.</p>` : ''}
   ${sel.image && !sel.imageOk ? '<p class="status warn">This event has a picture, but permission isn’t ticked, so it’s left out.</p>' : ''}
   <div class="controls">${btn(ic('download') + 'Download All Four', 'gfx-all')}</div></div>
@@ -707,17 +806,6 @@ function eventImage(e){return e.imageOk?(e.assetId?sharedImage(e.assetId):e.imag
 function fitArt(c,im,w,h){const k=Math.min(w/im.width,h/im.height),iw=im.width*k,ih=im.height*k;c.fillStyle='#fff';c.fillRect(0,0,w,h);c.drawImage(im,(w-iw)/2,(h-ih)/2,iw,ih);}
  
 // ---------- pictures ----------
-async function readImage(file, maxW, maxH) {
-  if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 12 * 1024 * 1024) { notice('Choose a JPG, PNG or WebP picture under 12 MB.'); return null; }
-  const src = URL.createObjectURL(file);
-  try {
-    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-    const s = Math.min(1, maxW / im.width, maxH / im.height), cv = document.createElement('canvas');
-    cv.width = Math.round(im.width * s); cv.height = Math.round(im.height * s);
-    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
-    return cv.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', .82);
-  } catch { notice('That picture could not be opened.'); return null; } finally { URL.revokeObjectURL(src); }
-}
 $('#image-input').addEventListener('change', async (ev) => {
   const f = ev.target.files?.[0]; if (!f) return;
   if (imageTarget === 'brandmark') {
@@ -726,21 +814,21 @@ $('#image-input').addEventListener('change', async (ev) => {
     const d = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(null); r.readAsDataURL(f); }); // stored exactly as supplied
     if (!d) return; cur().brandmark = d; save(); render(); notice('Brand mark added.'); return;
   }
-  const d = await readImage(f, 1600, 1200); if (!d) return;
+  let d;try{const profile=f.type==='image/png'?'graphics':f.type==='image/webp'?'web':'email';const result=await optimizeImage(f,profile);const blob=result.blob;d=await new Promise((res,reject)=>{const reader=new FileReader();reader.onload=()=>res(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);});}catch(e){notice(e.message||'Unable to optimise this image.');return;}if(!d)return;
   // keep what's typed in the form, then show the new picture
   const form = $('#event-form'), p = cur();
   const base = p.events.find((x) => x.id === editing) || {};
   draft = { ...base, ...(form ? readEventForm(form) : {}), image: d, imageOk: false, assetId:'',assetName:'' };
   if (base.teamupUid) for (const k of ['title', 'date', 'start', 'end', 'location', 'details', 'repeat']) draft[k] = base[k];
   if (form) { const shown = [...form.querySelectorAll('[name^="cx-"]')].map((n) => n.name.slice(3)); draft.cancelledDates = [...new Set([...(base.cancelledDates || []).filter((x) => !shown.includes(x)), ...draft.cancelledDates])]; }
-  pendingImage = d; render(); notice('Picture added. Tick the permission box before it is used.');
+  pendingImage = d; render(); notice('Picture optimised. Tick the permission box before it is used.');
 });
 function readEventForm(form) {
   const fd = new FormData(form), v = (k) => String(fd.get(k) || '').trim();
   return {
     title: v('title'), cleanTitle: v('cleanTitle'), audience: Object.hasOwn(AUDIENCES,v('audience'))?v('audience'):'auto', publicCopy:v('publicCopy'), category: v('category') || 'Other', date: v('date'), repeat: ['weekly', 'monthly', 'monthly-nth'].includes(v('repeat')) ? v('repeat') : '',
     start: v('start'), end: v('end'), location: v('location'), details: v('details'), status: ['tentative', 'cancelled'].includes(v('status')) ? v('status') : 'confirmed',
-    channels: Object.fromEntries(['calendar', 'email', 'social', 'signage'].map((c) => [c, fd.has('ch-' + c)])), notes: v('notes'), imageOk: fd.has('imageOk'), assetId:/^[A-Za-z0-9_-]{10,160}$/.test(v('assetId'))?v('assetId'):'',assetName:v('assetName').slice(0,120),imageKind:v('imageKind')==='artwork'?'artwork':'photo',emailImageUrl:/^https:\/\//i.test(v('emailImageUrl'))?v('emailImageUrl').slice(0,500):'',
+    channels: Object.fromEntries(['calendar', 'email', 'social', 'website', 'signage'].map((c) => [c, fd.has('ch-' + c)])), notes: v('notes'), imageOk: fd.has('imageOk'), assetId:/^[A-Za-z0-9_-]{10,160}$/.test(v('assetId'))?v('assetId'):'',assetName:v('assetName').slice(0,120),imageKind:v('imageKind')==='artwork'?'artwork':'photo',emailImageUrl:/^https:\/\//i.test(v('emailImageUrl'))?v('emailImageUrl').slice(0,500):'',
     cancelledDates: [...fd.keys()].filter((k) => k.startsWith('cx-')).map((k) => k.slice(3))
   };
 }
@@ -868,6 +956,20 @@ async function copy(text, done) { try { await navigator.clipboard.writeText(text
 function action(a, el) {
   const p = cur();
   switch (a) {
+    case 'goto-optimizer': go('graphics');$('#image-optimizer')?.scrollIntoView({behavior:'smooth'});break;
+    case 'optimizer-browse': browseOptimizer();break;
+    case 'optimizer-drive': optimizeDrive();break;
+    case 'optimizer-download': if(opt.result){const name=opt.name.replace(/\.[^.]+$/,'');download(name+'-'+opt.result.profile+'.'+opt.result.ext,opt.result.blob,opt.result.blob.type);notice('Optimised copy downloaded. Original unchanged.');}break;
+    case 'website-new': if(canEdit()){view.websiteId=websiteRecordKey(uid());render();}break;
+    case 'website-use-event': useWebsiteEvent(p);break;
+    case 'website-review': {
+      if(!canReview()){notice('Reviewer access required.');break;}
+      const issue=websiteValidation(p);if(issue){notice(issue);break;}
+      const by=$('#website-review-by')?.value.trim();if(!by||!$('#website-review-ok')?.checked){notice('Enter your name and confirm the review.');break;}
+      const d=websiteDraft(p);(p.review||={})[websiteKey(p)]={by,at:new Date().toISOString(),hash:hashText(websiteFingerprint(d,p.website,websiteSourceVersion(p,d)))};save();render();notice('Website draft reviewed. Nothing published.');break;
+    }
+    case 'website-copy': if(websiteReview(p))copy(websiteContent(websiteDraft(p)),'Website HTML copied. Paste it into the WordPress editor.');else notice('Review the website draft first.');break;
+    case 'website-download': if(websiteReview(p)){const d=websiteDraft(p);download('post44-website-'+slug(d.title)+'.html',websiteContent(d),'text/html');notice('Reviewed website content downloaded. Nothing published.');}else notice('Review the website draft first.');break;
     case 'add-event': page = 'events'; editing = ''; pendingImage = undefined; draft = null; render(); break;
     case 'cancel-edit': editing = null; pendingImage = undefined; draft = null; render(); break;
     case 'delete-event': if (p.events.find((e) => e.id === editing)?.teamupUid) { notice('This event comes from Teamup. Delete it in Teamup.'); break; } if (confirm('Delete this event? A repeating event is deleted for every date.')) { p.events = p.events.filter((e) => e.id !== editing); save(); editing = null; render(); notice('Event deleted.'); } break;
@@ -941,6 +1043,7 @@ document.addEventListener('input', (ev) => {
     if (box && !box.querySelector('[data-social-reset]')) box.insertAdjacentHTML('afterbegin', `<button class="quiet" data-social-reset="${d}">Use automatic draft</button>`);
   }
   if (t.id === 'email-intro'&&canEdit()) { setEditorial(p,'intro',t.value); refreshEmailPreview(p); }
+  if(t.dataset.websiteField&&t.tagName!=='SELECT'&&canEdit()&&page==='website'){saveWebsite(p,{[t.dataset.websiteField]:t.value});refreshWebsitePreview(p);}
   if(t.dataset.announcementField&&canEdit()&&isAnnouncement()){
     setEditorial(p,t.dataset.announcementField,t.value);
     const selected=$('#announcement-select')?.selectedOptions[0];if(selected){const ed=emailEditorial(p);selected.textContent=ed.subject||ed.headline||'Untitled announcement';}
@@ -949,7 +1052,7 @@ document.addEventListener('input', (ev) => {
 });
 document.addEventListener('change', (ev) => {
   const t = ev.target, p = cur();
-  if (t.id === 'post-select') { view.announcementId='';db.selected = t.value; save(); go('home'); }
+  if (t.id === 'post-select') { view.announcementId='';view.websiteId='';db.selected = t.value; save(); go('home'); }
   if (t.dataset.socialStatus&&canEdit()) { const d = t.dataset.socialStatus; p.social[d] = { ...(p.social[d] || {}), status: t.value }; save(); notice('Status saved.'); }
   if (['cal-from', 'cal-to', 'email-from', 'email-to'].includes(t.id)) {
     const [pre, end] = t.id.split('-'); view[pre + (end === 'from' ? 'From' : 'To')] = t.value; if(pre==='email'&&end==='from'){view.emailTo=t.value?dayAdd(t.value,6):'';} render();
@@ -958,6 +1061,10 @@ document.addEventListener('change', (ev) => {
   if (canEdit()&&['email-featured','email-save1','email-save2'].includes(t.id)) {setEditorial(p,t.id.slice(6),t.value);render();}
   if (t.id === 'sign-days') { view.signDays = +t.value; render(); }
   if (t.id === 'gfx-event') { view.gfx = t.value; render(); }
+  if(t.id==='website-drafts'){view.websiteId=t.value;render();}
+  if(t.dataset.websiteField&&t.tagName==='SELECT'&&canEdit()&&page==='website'){saveWebsite(p,{[t.dataset.websiteField]:t.value});render();}
+  if(t.id==='opt-profile'){opt.profile=t.value;if(opt.source)runOptimizer(opt.source,opt.name);else renderOptimizer();}
+  if(t.id==='opt-file'&&t.files?.[0])runOptimizer(t.files[0],t.files[0].name);
   if(t.id==='email-mode'){view.emailMode=t.value==='announcement'?'announcement':'weekly';render();}
   if(t.id==='announcement-select'){view.announcementId=t.value;render();}
   if (t.id === 'my-name') { try { localStorage.setItem('post44-my-name', t.value.trim()); } catch {} }
