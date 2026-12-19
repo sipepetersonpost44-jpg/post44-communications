@@ -1,5 +1,6 @@
 'use strict';
 import { AUDIENCES, classifyAudience, permitted, cleanTitle, publicCopy, cleanCopy, draftIssue, occurrenceKey } from './editorial.mjs';
+import { brandEmail, announcementRows, announcementIssue, paragraphs, safeHttps } from './email-template.mjs';
 // American Legion Sipe-Peterson Post 44 communications workspace. Powered by The Sensible Plan.
 // Teamup is the source of event facts. Workspace data (pictures, channels, notes, drafts) stays in this browser
 // under its own key until a shared store is approved. Member-facing outputs carry only Post 44 branding.
@@ -65,7 +66,7 @@ for (const p of Object.values(db.posts)) {
 }
 
 let page = 'home', editing = null, imageTarget = null;
-const view = { calFrom: '', calTo: '', emailFrom: '', emailTo: '', socialWeek: '', signDays: 7, eventWindow: '30', eventFilter: 'all' };
+const view = { calFrom: '', calTo: '', emailFrom: '', emailTo: '', emailMode: 'weekly', announcementId: '', socialWeek: '', signDays: 7, eventWindow: '30', eventFilter: 'all' };
 
 function cur() { return db.posts[db.selected]; }
 function save() {
@@ -154,7 +155,7 @@ function render() {
   if(page==='events'&&editing!==null) showAssetPreview();
   // UI restrictions complement, but never replace, server role checks.
   if(!canEdit()) {
-    m.querySelectorAll('#event-form input,#event-form select,#event-form textarea,#event-form button[type=submit], [data-action=add-event],[data-action=delete-event],[data-action=event-image],[data-action=drive-list],[data-action=drive-choose],[data-action=drive-upload],[data-action=sync-teamup],[data-action=import-teamup],[data-action=export-teamup], [data-social-text],[data-social-status],[data-social-reset], [data-queue-review],#email-intro,#email-featured,#email-save1,#email-save2').forEach(el=>el.disabled=true);
+    m.querySelectorAll('#event-form input,#event-form select,#event-form textarea,#event-form button[type=submit], [data-action=add-event],[data-action=delete-event],[data-action=event-image],[data-action=drive-list],[data-action=drive-choose],[data-action=drive-upload],[data-action=sync-teamup],[data-action=import-teamup],[data-action=export-teamup], [data-social-text],[data-social-status],[data-social-reset], [data-queue-review],#email-intro,#email-featured,#email-save1,#email-save2,[data-announcement-field],[data-action=new-announcement]').forEach(el=>el.disabled=true);
   }
   if(!canReview()) m.querySelectorAll('[data-action=mark-reviewed],[data-queue-approve],#review-by,#review-ok').forEach(el=>el.disabled=true);
   if(!canSend()) m.querySelectorAll('[data-action=handoff-email],[data-queue-approve]').forEach(el=>el.disabled=true);
@@ -410,42 +411,75 @@ function renderCalendar() {
 // ---------- Constant Contact email ----------
 function defaultEmailMonday() { const t=todayAz(), d=new Date(t+'T12:00:00Z').getUTCDay(); return d===0||d===6?dayAdd(weekStart(t),7):weekStart(t); }
 function emailRange() { const f=view.emailFrom || defaultEmailMonday(); return [f, view.emailTo || dayAdd(f,6)]; }
-function emailEditorial(p) { const saved=(p.editorial ||= {})[reviewKey()]; return saved || (emailRange()[0]===defaultEmailMonday()&&p.emailIntro?{intro:p.emailIntro}:{}); }
+function isAnnouncement() { return view.emailMode==='announcement'; }
+function announcementKeys(p) { return Object.keys(p.editorial||{}).filter(k=>k.startsWith('announcement-')).reverse(); }
+function initAnnouncement(p) { if(!view.announcementId) view.announcementId=announcementKeys(p)[0]||'announcement-'+uid(); }
+function emailEditorial(p) { const saved=(p.editorial ||= {})[reviewKey()]; return saved || (!isAnnouncement()&&emailRange()[0]===defaultEmailMonday()&&p.emailIntro?{intro:p.emailIntro}:{}); }
+function emailSubject(p) { return isAnnouncement()?cleanCopy(emailEditorial(p).subject):p.newsletterTitle; }
+function emailIssue(p) { return isAnnouncement()?announcementIssue(emailEditorial(p)):''; }
+function emailFileKey() { return isAnnouncement()?reviewKey():emailRange()[0]; }
 function setEditorial(p,k,v) { (p.editorial ||= {})[reviewKey()]={...emailEditorial(p),[k]:v}; save(); }
 function futureEditorialEvents(p) { const [,t]=emailRange(); return occurrences(p,dayAdd(t,1),dayAdd(t,60)).filter(e=>eligible(e,'email')&&live(e)).map(outward); }
 function editorialSelect(label,id,events,selected) { return `<label class="field">${label}<select id="${id}"><option value="">None</option>${events.map(e=>`<option value="${html(occurrenceKey(e))}" ${selected===occurrenceKey(e)?'selected':''}>${html(fmtShort(e.date)+' · '+e.title)}</option>`).join('')}</select></label>`; }
-function emailPicture(e){return e.imageOk&&/^https:\/\//i.test(e.emailImageUrl||'')?`<div style="margin:12px 0"><img src="${html(e.emailImageUrl)}" alt="${html(e.title)}" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0"></div>`:'';}
+function emailPicture(e){return e.imageOk&&safeHttps(e.emailImageUrl)?`<div style="margin:12px 0"><img src="${html(safeHttps(e.emailImageUrl))}" alt="${html(e.title)}" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0"></div>`:'';}
 function editorialCard(e,label) { return e ? `<tr><td style="padding:18px 28px;background:#f1f4f8;border-bottom:1px solid #dce3ed"><div style="font:bold 13px Arial;color:${RED};letter-spacing:1px">${html(label)}</div><div style="font:bold 23px Arial;color:${BLUE};margin:7px 0">${html(e.title)}</div><div style="font:bold 16px Arial;color:${BLUE}">${html(fmtLong(e.date))}${timeText(e)?' · '+html(timeText(e)):''}</div><div style="font:16px/1.5 Arial;color:#1d2733;margin-top:6px">${html(e.details).replace(/\n/g,'<br>')}</div>${emailPicture(e)}</td></tr>` : ''; }
 function emailEvents(p) { const [f, t] = emailRange(); return occurrences(p, f, t).filter((e) => channelOn(e, 'email')).map(outward); }
 function emailHtml(p) {
+  if(isAnnouncement()) {
+    const ed=emailEditorial(p);
+    return brandEmail({post:p,subject:emailSubject(p)||'Post 44 announcement',headline:cleanCopy(ed.headline)||'Your announcement headline',subheading:cleanCopy(ed.subheading),rows:announcementRows(ed)});
+  }
   const evs = emailEvents(p), [f, t] = emailRange(), ed=emailEditorial(p), featured=evs.find(e=>occurrenceKey(e)===ed.featured&&live(e)&&e.status!=='tentative'), future=futureEditorialEvents(p), dates=[...new Set([ed.save1,ed.save2])].filter(Boolean).map(k=>future.find(e=>occurrenceKey(e)===k)).filter(Boolean);
   const groups = [...new Set(evs.map((e) => e.date))];
   const font = 'Arial,Helvetica,sans-serif';
-  const rows = groups.map((d) => `<tr><td style="padding:20px 28px 6px;font:bold 19px ${font};color:${BLUE};border-top:1px solid #dde3ea">${html(fmtLong(d))}</td></tr>` + evs.filter((e) => e.date === d).map((e) => `<tr><td style="padding:4px 28px 14px;font:17px/1.55 ${font};color:#1d2733">${e.cancelled ? `<strong style="font-size:18px;color:#6b7280;text-decoration:line-through">${html(e.title)}</strong> <strong style="color:${RED}">CANCELLED</strong>` : `<strong style="font-size:18px;color:${BLUE}">${html(e.title)}</strong>${e.status === 'tentative' ? ' <em style="color:#8a6a10">(details to be confirmed)</em>' : ''}${timeText(e) ? `<br><span style="color:${RED};font-weight:bold">${html(timeText(e))}</span>` : ''}${e.location ? ` · ${html(e.location)}` : ''}${e.details ? `<br>${html(e.details).replace(/\n/g,'<br>')}` : ''}${emailPicture(e)}`}</td></tr>`).join('')).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(p.newsletterTitle)}</title></head><body style="margin:0;background:#eef1f4"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:20px 8px"><table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff">
-<tr><td style="padding:22px 28px 16px;border-bottom:4px solid ${RED}">${/^https:\/\//.test(p.emailMarkUrl || '') ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="padding-right:16px;border-right:1px solid ${BLUE}"><img src="${html(p.emailMarkUrl)}" width="170" alt="The American Legion" style="display:block;width:170px;height:auto;border:0"></td><td style="padding-left:16px;font:20px/1.1 ${font};color:${BLUE}">${html(p.name.replace(/\s*(Post\s*\d+)$/i, ''))}<br>${html((p.name.match(/Post\s*\d+$/i) || [''])[0])}</td></tr></table>` : `<div style="font:bold 13px ${font};letter-spacing:2px;color:${BLUE}">AMERICAN LEGION</div><div style="font:22px ${font};color:${BLUE};margin-top:2px">${html(p.name)}</div>`}<div style="font:bold 15px ${font};color:${BLUE};margin-top:8px">The <span style="font:italic bold 18px Georgia,serif;color:${RED}">Heart</span> of Old Town Scottsdale</div></td></tr>
-<tr><td style="padding:26px 28px 8px;background:${BLUE};color:#ffffff;font:bold 30px ${font}">${html(p.newsletterTitle)}<div style="font:16px ${font};color:#dbe4ef;margin:8px 0 18px">${html(fmtLong(f))} – ${html(fmtLong(t))}</div></td></tr>
-${ed.intro ? `<tr><td style="padding:22px 28px 6px;font:17px/1.6 ${font};color:#1d2733">${html(cleanCopy(ed.intro)).replace(/\n/g,'<br>')}</td></tr>` : ''}${editorialCard(featured,'FEATURED EVENT')}${rows || `<tr><td style="padding:24px 28px;font:17px ${font}">No events scheduled for these dates.</td></tr>`}
-${dates.map(e=>editorialCard(e,'SAVE THE DATE')).join('')}
-<tr><td align="center" style="padding:26px 28px;background:${BLUE};color:#ffffff;font:15px/1.6 ${font}"><strong style="font-size:17px">Best Damn Post in the West</strong><br>American Legion ${html(p.name)}${p.address ? `<br>${html(p.address)}` : ''}${p.website ? `<br><a href="${html(p.website)}" style="color:#ffffff">${html(p.website.replace(/^https?:\/\//, ''))}</a>` : ''}</td></tr>
-</table></td></tr></table></body></html>`;
+  const rows = groups.map((d) => `<tr><td style="padding:14px 26px 5px;font:bold 17px ${font};color:${BLUE};border-top:1px solid #dde3ea">${html(fmtLong(d))}</td></tr>` + evs.filter((e) => e.date === d).map((e) => `<tr><td style="padding:3px 26px 11px;font:16px/1.55 ${font};color:#1d2733">${e.cancelled ? `<strong style="font-size:18px;color:#6b7280;text-decoration:line-through">${html(e.title)}</strong> <strong style="color:${RED}">CANCELLED</strong>` : `<strong style="font-size:18px;color:${BLUE}">${html(e.title)}</strong>${e.status === 'tentative' ? ' <em style="color:#8a6a10">(details to be confirmed)</em>' : ''}${timeText(e) ? `<br><span style="color:${RED};font-weight:bold">${html(timeText(e))}</span>` : ''}${e.location ? ` · ${html(e.location)}` : ''}${e.details ? `<br>${html(e.details).replace(/\n/g,'<br>')}` : ''}${emailPicture(e)}`}</td></tr>`).join('')).join('');
+  return brandEmail({post:p,subject:emailSubject(p),headline:p.newsletterTitle,subheading:fmtLong(f)+' – '+fmtLong(t),rows:`${ed.intro ? `<tr><td style="padding:20px 26px 4px">${paragraphs(ed.intro)}</td></tr>` : ''}${editorialCard(featured,'FEATURED EVENT')}${rows || `<tr><td style="padding:24px 26px;font:16px ${font}">No events scheduled for these dates.</td></tr>`}${dates.map(e=>editorialCard(e,'SAVE THE DATE')).join('')}`});
 }
-function reviewKey() { return emailRange().join('_'); }
+function reviewKey() { if(isAnnouncement()){initAnnouncement(cur());return view.announcementId;}return emailRange().join('_'); }
 function hashText(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); }
-function emailReview(p) { const r = (p.review || {})[reviewKey()]; return r && r.hash === hashText(emailHtml(p)) ? r : null; }
+function emailReview(p) { if(emailIssue(p))return null;const r = (p.review || {})[reviewKey()]; return r && r.hash === hashText(emailHtml(p)) ? r : null; }
+function reviewPanel(p) {
+  const r=emailReview(p), issue=emailIssue(p);
+  return `<h2>${ic('events')}Review before sending</h2>${r ? `<p class="status ok">Reviewed by ${html(r.by)} on ${html(new Date(r.at).toLocaleString('en-US', { timeZone: 'America/Phoenix', dateStyle: 'medium', timeStyle: 'short' }))}. Editing this email clears its review.</p>` : `<p id="email-validation" class="hint">${html(issue)}</p><label class="field">Reviewed by<input id="review-by" maxlength="60" placeholder="Name of the officer checking it"></label><label class="check"><input type="checkbox" id="review-ok"> I have checked the content, dates, times and wording</label>${btn('Mark as Reviewed', 'mark-reviewed', 'secondary',issue||!canReview()?'disabled':'')}`}`;
+}
+function announcementFields(p,ed) {
+  const key=reviewKey(), keys=announcementKeys(p);
+  const field=(label,k,max,placeholder='',type='text')=>`<label class="field">${label}<input data-announcement-field="${k}" type="${type}" maxlength="${max}" placeholder="${html(placeholder)}" value="${html(ed[k]||'')}"></label>`;
+  return `<div class="controls"><label class="field" style="flex:1">Saved announcements<select id="announcement-select">${keys.includes(key)?'':`<option value="${html(key)}" selected>New announcement</option>`}${keys.map(k=>`<option value="${html(k)}" ${k===key?'selected':''}>${html(p.editorial[k].subject||p.editorial[k].headline||'Untitled announcement')}</option>`).join('')}</select></label>${btn('New announcement','new-announcement','secondary',canEdit()?'':'disabled')}</div>
+<h2>Write your announcement</h2>
+${field('Email subject','subject',160,'Christmas at Post 44')}
+${field('Headline','headline',120,'Christmas at Post 44')}
+${field('Subheading (optional)','subheading',160,'Date, time or short introduction')}
+<label class="field">Message<textarea data-announcement-field="body" rows="7" maxlength="5000" placeholder="Type or paste your message here. Blank lines make new paragraphs.">${html(ed.body||'')}</textarea></label>
+<details class="howto" ${ed.imageUrl||ed.ctaUrl?'open':''}><summary>Optional image or button</summary>
+<p class="hint">Use a publicly accessible HTTPS image from the Constant Contact library, not a private Drive link.</p>
+${field('Image URL','imageUrl',1000,'https://','url')}${field('Image description (alt text)','imageAlt',180,'Describe the image')}
+${field('Button text','ctaLabel',60,'View event details')}${field('Button link','ctaUrl',1000,'https://','url')}</details>
+<p class="hint">The approved logo, colours, address and footer are built in. Your text is saved as a draft.</p>`;
+}
+function refreshEmailPreview(p) {
+  const frame=$('#email-frame');if(frame)frame.srcdoc=emailHtml(p);
+  const r=emailReview(p), box=$('.review'), issue=emailIssue(p);
+  if(box&&box.classList.contains('done')!==!!r){box.classList.toggle('done',!!r);box.innerHTML=reviewPanel(p);if(!canReview())box.querySelectorAll('input,button').forEach(el=>el.disabled=true);}
+  const validation=$('#email-validation');if(validation)validation.textContent=issue;
+  const mark=$('[data-action=mark-reviewed]');if(mark)mark.disabled=!!issue||!canReview();
+  const send=$('[data-action=handoff-email]');if(send)send.disabled=!r||!canSend();
+  const hint=$('#email-send-hint');if(hint)hint.textContent=r?'':'Review it first.';
+}
 function renderEmail() {
   const p = cur(), [f, t] = emailRange(), evs = emailEvents(p), r = emailReview(p), ed=emailEditorial(p), future=futureEditorialEvents(p);
-  return `${head('CONSTANT CONTACT', 'Member Email', `“${html(p.newsletterTitle)}” built from the events. Paste it into Constant Contact as a Custom Code email. Constant Contact adds the unsubscribe link and the Post address.`)}
-  <div class="panel">${rangeFields('email', f, t)}
+  return `${head('CONSTANT CONTACT', 'Member Email', 'Choose a branded template. Write the content, review the preview and create a Constant Contact draft.')}
+  <div class="panel"><label class="field">Email template<select id="email-mode"><option value="weekly" ${!isAnnouncement()?'selected':''}>Weekly newsletter – This Week at Post 44</option><option value="announcement" ${isAnnouncement()?'selected':''}>Standalone announcement – write your own</option></select></label>
+    ${isAnnouncement()?announcementFields(p,ed):`${rangeFields('email', f, t)}
     <div class="controls">${btn('Previous week','email-prev','secondary')}${btn('Next week','email-next','secondary')}</div>
     <h2>Editorial selections</h2><div class="grid2">${editorialSelect('Featured Event','email-featured',evs.filter(e=>live(e)&&e.status!=='tentative'),ed.featured)}${editorialSelect('Save the Date 1','email-save1',future,ed.save1)}${editorialSelect('Save the Date 2','email-save2',future,ed.save2)}</div>
     <label class="field">Opening message (optional)<textarea id="email-intro" rows="3" maxlength="700">${html(ed.intro||'')}</textarea></label>
-    <p><strong>${evs.filter(live).length}</strong> event(s)${evs.some((e) => e.cancelled) ? `, <strong>${evs.filter((e) => e.cancelled).length}</strong> shown as cancelled` : ''}.${evs.some((e) => live(e) && e.status === 'tentative') ? ' <span class="warn">Some are not confirmed yet and will say so.</span>' : ''}</p>
-    <div class="review ${r ? 'done' : ''}"><h2>${ic('events')}Review before sending</h2>${r ? `<p class="status ok">Reviewed by ${html(r.by)} on ${html(new Date(r.at).toLocaleString('en-US', { timeZone: 'America/Phoenix', dateStyle: 'medium', timeStyle: 'short' }))}. Any change to the events or wording clears this.</p>` : `<label class="field">Reviewed by<input id="review-by" maxlength="60" placeholder="Name of the officer checking it"></label><label class="check"><input type="checkbox" id="review-ok"> I have checked the dates, times and wording</label>${btn('Mark as Reviewed', 'mark-reviewed', 'secondary')}`}</div>
+    <p><strong>${evs.filter(live).length}</strong> event(s)${evs.some((e) => e.cancelled) ? `, <strong>${evs.filter((e) => e.cancelled).length}</strong> shown as cancelled` : ''}.${evs.some((e) => live(e) && e.status === 'tentative') ? ' <span class="warn">Some are not confirmed yet and will say so.</span>' : ''}</p>`}
+    <div class="review ${r ? 'done' : ''}">${reviewPanel(p)}</div>
     <div class="controls">${btn(ic('copy') + 'Copy Email Code', 'copy-email', r ? 'primary' : 'secondary')}${btn(ic('download') + 'Download Email File', 'download-email', 'secondary')}</div>
     <div class="handoff"><h2>${ic('email')}Create the Constant Contact draft</h2>
       <p class="hint">Sends the reviewed email to Make, which creates a <strong>draft</strong> in Constant Contact. It is never scheduled or sent from here.</p>
-      <div class="controls">${btn(ic('upload') + 'Send as Draft', 'handoff-email', 'secondary', r ? '' : 'disabled')}${r ? '' : '<span class="hint">Review it first.</span>'}</div>
+      <div class="controls">${btn(ic('upload') + 'Send as Draft', 'handoff-email', 'secondary', r ? '' : 'disabled')}<span class="hint" id="email-send-hint">${r?'':'Review it first.'}</span></div>
       ${handoffLog(p, 'email-draft')}</div>
     <details class="howto"><summary>How to use it in Constant Contact</summary><ol><li>Create an email and choose <strong>Custom Code</strong>.</li><li>Paste the copied code.</li><li>Send yourself a test before scheduling.</li></ol></details>
   </div>
@@ -612,7 +646,7 @@ function renderSetup() {
     <label class="field">Usual event location<input name="place" value="${html(p.place)}"></label>
     <label class="field">Teamup “Who” for events added here<input name="who" value="${html(p.who)}"></label>
   </div>
-  <label class="field">Brand mark web address for emails (optional)<input name="emailMarkUrl" type="url" value="${html(p.emailMarkUrl || '')}" placeholder="https://"></label>
+  <label class="field">Brand mark web address for emails (optional — approved mark included by default)<input name="emailMarkUrl" type="url" value="${html(p.emailMarkUrl || '')}" placeholder="https://"></label>
   <p class="hint">Emails can only show pictures stored online. Upload the brand mark to Constant Contact’s Library, copy its image link, and paste it here. Until then the email shows “American Legion” in text.</p><button class="primary" type="submit">Save Post Details</button></form>
   <section class="panel"><h2>American Legion brand mark</h2>
     <div class="imagebox"><div>${p.brandmark || markReady ? `<img src="${html(p.brandmark || MARK_PATH)}" alt="American Legion brand mark">` : '<p class="hint">Not added yet.</p>'}</div><div>
@@ -842,14 +876,15 @@ function action(a, el) {
     case 'download-image': { const e = p.events.find((x) => x.id === editing); const src = pendingImage || e?.image; if (src) { const a2 = document.createElement('a'); a2.href = src; a2.download = slug(e?.title || 'event') + (src.startsWith('data:image/png') ? '.png' : '.jpg'); a2.click(); } break; }
     case 'import-teamup': $('#ics-input').value = ''; $('#ics-input').click(); break;
     case 'sync-teamup': syncTeamup(false); break;
-    case 'handoff-email': { const rv = emailReview(p); if (!rv) { notice('Review the email first.'); break; } if (!confirm('Create a Constant Contact draft from this email? Nothing will be sent or scheduled.')) break; const [f] = emailRange(); handoff('email-draft', { subject: p.newsletterTitle, weekOf: f, name: `${p.newsletterTitle} ${f}`, html: emailHtml(p) }, { by: rv.by, at: rv.at }); break; }
+    case 'handoff-email': { const rv = emailReview(p); if (!rv) { notice('Review the email first.'); break; } if (!confirm('Create a Constant Contact draft from this email? Nothing will be sent or scheduled.')) break; const f=isAnnouncement()?todayAz():emailRange()[0]; const subject=emailSubject(p); handoff('email-draft', { subject, weekOf: f, name: `${subject} ${f}`.slice(0,120), html: emailHtml(p) }, { by: rv.by, at: rv.at }); break; }
     case 'save-key': {const v=($('#workspace-key')?.value||'').trim(); try{if(v)localStorage.setItem(SERVER_KEY,v);else localStorage.removeItem(SERVER_KEY);}catch{} access={role:v?'checking':'local',configuredRoles:[],handoffMode:'test'};shared={status:'off',at:'',message:''};assetFiles=null;assetCache.clear();render();(async()=>{await checkAccess();render();if(v&&access.role!=='denied')await pullShared(false);notice(v?roleText():'Workspace key removed. Local drafts only.');})();break;}
     case 'goto-calendar': go('calendar'); break;
     case 'export-teamup': { const items = p.events.filter((e) => !e.teamupUid && !e.sentToTeamup && channelOn(e, 'calendar') && e.status !== 'cancelled'); const bad = items.filter(calIssue); if (!items.length) { notice('Nothing to send. Everything is in Teamup.'); break; } if (bad.length) { notice('Fix the events listed first.'); break; } if (!confirm(`Download ${items.length} event(s) for Teamup? They’ll be marked as sent so they can’t be sent twice.`)) break; download(`post-${slug(p.number)}-for-teamup-${todayAz()}.csv`, teamupCsv(p, items), 'text/csv;charset=utf-8'); items.forEach((e) => { e.sentToTeamup = todayAz(); }); save(); render(); notice('File downloaded. Import it into Teamup, then bring the Teamup file back in here.'); break; }
-    case 'mark-reviewed': { if(!canReview()){notice('Only reviewers or administrators can review.');break;} const by = $('#review-by').value.trim(); if (!by || !$('#review-ok').checked) { notice('Add your name and tick the box.'); break; } p.review = { ...(p.review || {}), [reviewKey()]: { by, at: new Date().toISOString(), hash: hashText(emailHtml(p)) } }; save(); render(); notice('Marked as reviewed.'); break; }
+    case 'new-announcement': if(canEdit()){view.announcementId='announcement-'+uid();render();}break;
+    case 'mark-reviewed': { if(emailIssue(p)){notice(emailIssue(p));break;} if(!canReview()){notice('Only reviewers or administrators can review.');break;} const by = $('#review-by').value.trim(); if (!by || !$('#review-ok').checked) { notice('Add your name and tick the box.'); break; } p.review = { ...(p.review || {}), [reviewKey()]: { by, at: new Date().toISOString(), hash: hashText(emailHtml(p)) } }; save(); render(); notice('Marked as reviewed.'); break; }
     case 'gfx-all': { const e = gfxSelected(p); document.querySelectorAll('canvas[data-gfx]').forEach((cv, i) => setTimeout(() => downloadCanvas(cv, `post-${slug(p.number)}-${e.date}-${slug(e.title)}-${cv.dataset.gfx}.png`), i * 400)); notice('Four graphics downloading.'); break; }
     case 'copy-email': if (!emailReview(p) && !confirm('This email hasn’t been reviewed yet. Copy it anyway as a draft?')) break; copy(emailHtml(p), 'Email code copied. Paste it into a Constant Contact custom code email.'); break;
-    case 'download-email': download(`post-${slug(p.number)}-email-${emailRange()[0]}${emailReview(p) ? '' : '-DRAFT'}.html`, emailHtml(p), 'text/html'); notice('Email file downloaded. Nothing has been sent.'); break;
+    case 'download-email': download(`post-${slug(p.number)}-email-${emailFileKey()}${emailReview(p) ? '' : '-DRAFT'}.html`, emailHtml(p), 'text/html'); notice('Email file downloaded. Nothing has been sent.'); break;
     case 'copy-today': {const t=socialDraft(p,todayAz()).text, issue=draftIssue(t,p.events);if(issue)notice(issue);else copy(t,'Post copied. Paste it into Facebook.');break;}
     case 'goto-social': go('social'); break;
     case 'email-prev': case 'email-next': {const f=dayAdd(weekStart(emailRange()[0]),a==='email-prev'?-7:7);view.emailFrom=f;view.emailTo=dayAdd(f,6);render();break;}
@@ -903,11 +938,16 @@ document.addEventListener('input', (ev) => {
     const box = sec?.querySelector('.controls > div');
     if (box && !box.querySelector('[data-social-reset]')) box.insertAdjacentHTML('afterbegin', `<button class="quiet" data-social-reset="${d}">Use automatic draft</button>`);
   }
-  if (t.id === 'email-intro'&&canEdit()) { setEditorial(p,'intro',t.value); $('#email-frame').srcdoc=emailHtml(p); }
+  if (t.id === 'email-intro'&&canEdit()) { setEditorial(p,'intro',t.value); refreshEmailPreview(p); }
+  if(t.dataset.announcementField&&canEdit()&&isAnnouncement()){
+    setEditorial(p,t.dataset.announcementField,t.value);
+    const selected=$('#announcement-select')?.selectedOptions[0];if(selected){const ed=emailEditorial(p);selected.textContent=ed.subject||ed.headline||'Untitled announcement';}
+    refreshEmailPreview(p);
+  }
 });
 document.addEventListener('change', (ev) => {
   const t = ev.target, p = cur();
-  if (t.id === 'post-select') { db.selected = t.value; save(); go('home'); }
+  if (t.id === 'post-select') { view.announcementId='';db.selected = t.value; save(); go('home'); }
   if (t.dataset.socialStatus&&canEdit()) { const d = t.dataset.socialStatus; p.social[d] = { ...(p.social[d] || {}), status: t.value }; save(); notice('Status saved.'); }
   if (['cal-from', 'cal-to', 'email-from', 'email-to'].includes(t.id)) {
     const [pre, end] = t.id.split('-'); view[pre + (end === 'from' ? 'From' : 'To')] = t.value; if(pre==='email'&&end==='from'){view.emailTo=t.value?dayAdd(t.value,6):'';} render();
@@ -916,7 +956,8 @@ document.addEventListener('change', (ev) => {
   if (canEdit()&&['email-featured','email-save1','email-save2'].includes(t.id)) {setEditorial(p,t.id.slice(6),t.value);render();}
   if (t.id === 'sign-days') { view.signDays = +t.value; render(); }
   if (t.id === 'gfx-event') { view.gfx = t.value; render(); }
-  if(t.id==='email-intro')render();
+  if(t.id==='email-mode'){view.emailMode=t.value==='announcement'?'announcement':'weekly';render();}
+  if(t.id==='announcement-select'){view.announcementId=t.value;render();}
   if (t.id === 'my-name') { try { localStorage.setItem('post44-my-name', t.value.trim()); } catch {} }
 });
 document.addEventListener('submit', (ev) => {
