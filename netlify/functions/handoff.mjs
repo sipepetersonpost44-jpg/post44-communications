@@ -1,7 +1,7 @@
 // POST /api/handoff — the only route from the workspace to Make (and later OptiSigns).
 // Rules: workspace key required; item must be approved by a named person; only whitelisted fields are passed on
-// (internal notes can't travel); TEST MODE unless HANDOFF_MODE=live, in which case nothing is sent anywhere.
-import { json, checkKey } from '../lib/common.mjs';
+// (internal notes can't travel); TEST MODE unless a production deploy explicitly sets HANDOFF_MODE=live.
+import { json, checkKey, forbidden, mayHandoff, liveHandoff } from '../lib/common.mjs';
 
 const KINDS = {
   'email-draft': { env: 'MAKE_WEBHOOK_EMAIL', label: 'Constant Contact draft (via Make)', fields: { subject: 200, weekOf: 10, name: 120, html: 400000 } },
@@ -25,9 +25,10 @@ export function cleanItem(kind, item) {
   return { out, problems };
 }
 
-export default async (req) => {
+export default async (req,context) => {
   if (req.method !== 'POST') return json(405, { status: 'error', message: 'Use POST.' });
   const auth = checkKey(req); if (!auth.ok) return json(auth.status, auth.body);
+  if(!mayHandoff(auth.role)) return forbidden();
   let body; try { body = await req.json(); } catch { return json(400, { status: 'error', message: 'Not valid JSON.' }); }
   const spec = KINDS[body?.kind];
   if (!spec) return json(400, { status: 'error', message: 'Unknown hand-off type.' });
@@ -38,7 +39,7 @@ export default async (req) => {
   const payload = { source: 'post44-workspace', kind: body.kind, draftOnly: true, approvedBy: by, approvedAt: at, item: out };
   const summary = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, k === 'html' || k === 'pngBase64' ? `${v.length} characters` : v]));
 
-  if (process.env.HANDOFF_MODE !== 'live') {
+  if (!liveHandoff(context)) {
     return json(200, { status: 'test-mode', destination: spec.label, message: 'Test mode: nothing was sent.', wouldSend: { kind: body.kind, draftOnly: true, approvedBy: by, item: summary } });
   }
   if (!spec.env) return json(501, { status: 'not-built', message: `${spec.label} is not switched on yet.` });
