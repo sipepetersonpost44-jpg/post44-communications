@@ -28,6 +28,22 @@ function doGet() { return reply({ ok: true, result: 'Post 44 workspace connector
 function run(b) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   switch (b.op) {
+    case 'assetList': {
+      var folder=assetFolder(), fs=folder.getFiles(), items=[];
+      while(fs.hasNext() && items.length<250){var f=fs.next();if(validGraphic(f))items.push(assetMeta(f));}
+      return items.sort(function(a,b){ return a.name.localeCompare(b.name); });
+    }
+    case 'assetGet': {
+      var folder=assetFolder(), file=DriveApp.getFileById(String(b.id));
+      if(!inFolder(file,folder)||!validGraphic(file))throw new Error('invalid graphic');
+      return {mime:file.getMimeType(),base64:Utilities.base64Encode(file.getBlob().getBytes())};
+    }
+    case 'assetUpload': {
+      var folder=assetFolder(), mime=String(b.mime), name=String(b.name||'').slice(0,120);
+      if(!/^(image\/(png|jpeg|webp))$/.test(mime)||!name||String(b.base64).length>5592410)throw new Error('invalid graphic');
+      var bytes=Utilities.base64Decode(String(b.base64));if(bytes.length>4194304)throw new Error('too large');
+      return assetMeta(folder.createFile(Utilities.newBlob(bytes,mime,name)));
+    }
     case 'tabs': return ss.getSheets().map(function (s) { return s.getName(); });
     case 'addTab': {
       if (ss.getSheetByName(b.name)) return true;
@@ -63,3 +79,9 @@ function write(ss, a1, values) {
 // Anything that looks like a formula is stored as text, never run.
 function plain(v) { v = v == null ? '' : String(v); return /^[=+\-@]/.test(v) ? "'" + v : v; }
 function reply(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+// DRIVE_FOLDER_ID is a folder selected by the Post owner. Neither member sharing nor file permissions are changed.
+function assetFolder(){var id=PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID');if(!id)throw new Error('no drive folder');return DriveApp.getFolderById(id);}
+function validGraphic(f){return /^(image\/(png|jpeg|webp))$/.test(f.getMimeType())&&f.getSize()<=4194304&&!f.isTrashed();}
+function assetMeta(f){return {id:f.getId(),name:f.getName(),mime:f.getMimeType(),size:f.getSize()};}
+function inFolder(file,folder){var p=file.getParents();while(p.hasNext())if(p.next().getId()===folder.getId())return true;return false;}
