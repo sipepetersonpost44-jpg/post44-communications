@@ -7,10 +7,10 @@ import { sheets, googleConfigured, GoogleError } from './google.mjs';
 export { GoogleError };
 
 const env = (k) => (process.env[k] || '').trim();
-const viaScript = () => !!(env('APPS_SCRIPT_URL') && env('APPS_SCRIPT_SECRET') && env('APPS_SCRIPT_URL') !== 'off');
+export const viaScript = () => !!(env('APPS_SCRIPT_URL') && env('APPS_SCRIPT_SECRET') && env('APPS_SCRIPT_URL') !== 'off');
 export const sheetConfigured = () => viaScript() || googleConfigured();
 
-async function script(op, args = {}) {
+export async function script(op, args = {}) {
   const url = env('APPS_SCRIPT_URL');
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) throw new GoogleError('key', 0);
   let res;

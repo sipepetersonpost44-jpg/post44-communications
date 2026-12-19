@@ -59,13 +59,13 @@ Internal notes are never included in the email, the Facebook drafts, the Teamup 
 - Workspace data is shared through the Sheet: settings, events (without picture files), Facebook drafts, email reviews. One row per item on a `Workspace` tab, with who changed it and when.
 - If two people change the same item, the first save wins and the second person is told; nothing is silently overwritten.
 - Facebook approvals write to the existing `Queue` tab in the same format the Make Drafter uses (`FBDAY-YYYY-MM-DD`), so there are never two rows for one day. The workspace can set Needs review, APPROVED - FACEBOOK or Skip, never Published.
-- Pictures stay on the computer they were added on until Drive picture storage is switched on (a Google service account can't own files in a personal Google Drive, so pictures will go through Make's Google connection).
+- Approved pictures can be linked to a private Post-owned Drive folder using the Apps Script connector. Local-only pictures stay in the browser.
 - Anyone who can open the Sheet can read internal notes on the `Workspace` tab. Share it only with officers.
 
 Connecting the Sheet (about 5 minutes, signed in as the Post's Google account; no Google Cloud needed):
 1. Open the Comms Queue Sheet (the TEST copy for previews) → **Extensions › Apps Script**.
 2. Delete what's in the editor, paste the contents of `apps-script/Code.gs`, and click **Save**.
-3. **Project Settings** (gear) › **Script properties** › Add: `SECRET` = a long phrase. Put the same phrase in Netlify as `APPS_SCRIPT_SECRET`.
+3. **Project Settings** (gear) › **Script properties** › Add: `SECRET` = a long phrase, and `SHEET_ID` = the intended spreadsheet's ID. Put the same phrase in Netlify as `APPS_SCRIPT_SECRET`.
 4. **Deploy › New deployment** › type **Web app** › Execute as **Me** › Who has access **Anyone** › **Deploy**, and allow access when Google asks.
 5. Copy the **Web app URL** into Netlify as `APPS_SCRIPT_URL`.
 
@@ -86,7 +86,7 @@ Connecting the Sheet (about 5 minutes, signed in as the Post's Google account; n
 | Event facts (title, date, time, place, repeats) | Teamup | Yes: Teamup is the source |
 | Workspace data: settings, channels, cancellations marked here, internal notes, Facebook drafts, email reviews | Comms Queue Sheet, `Workspace` tab (when `APPS_SCRIPT_URL` and `APPS_SCRIPT_SECRET` are set) | Yes, for everyone with the workspace key |
 | Facebook approvals | Comms Queue Sheet, `Queue` tab | Yes, and read by the Make publisher |
-| Pictures added to events | The browser they were added in | Not yet (Drive storage is a later step) |
+| Pictures added to events | Dedicated Post-owned Drive folder when linked; otherwise browser | Shared only when linked |
 | Workspace key, your name, sync bookkeeping | That browser only | No, and never in backups |
 
 Without the Sheet settings, the workspace falls back to storing everything in that browser, and Post Setup says so. Backups (Post Setup › Save a Backup) still work in both modes and include internal notes, so keep them private. The Sheet's own version history (File › Version history) is the backup for shared data.
@@ -109,3 +109,21 @@ Volunteers open the site and land on **Today**: tomorrow's Facebook post, this w
 - **Help contact:** Officer tools › Post Setup › "Who volunteers text for help" and "Their mobile number". If something isn't connected, Today says "Please text Lisa" with a tap-to-text number. Technical details only appear in Officer tools.
 - **Setting up a volunteer:** Officer tools › "Set up a volunteer's computer or phone" makes a personal link holding the workspace key and their name. Opening it once sets up that device and removes the link from the address bar. Treat links like house keys; if one leaks, change `WORKSPACE_KEY` and send new links.
 - Graphics is in the main menu for everyone. Teamup, Screens, Post Setup and backups are under **Officer tools**.
+## Editorial safeguards and shared artwork
+
+- Monday–Sunday newsletter periods, a featured event and two upcoming save-the-date selections are saved per week. Changes invalidate the approved email.
+- TeamUp remains the source of event facts. Use the public title and copy overrides and audience classification for promotion; clearly internal setup, staff and appointment entries are automatically excluded. Unknown events require classification. Member-only entries may appear in the email but are excluded from public channels.
+- Keep `WORKSPACE_KEY` as the admin credential. In Netlify configure distinct, high-entropy `WORKSPACE_EDITOR_KEY` and `WORKSPACE_REVIEWER_KEY` values before sharing with volunteers. Editors maintain content and submit; reviewers approve and hand off; admin manages settings. These are shared role credentials, not individual identities; names are self-reported. Rotate shared keys when access changes.
+- To enable shared artwork, create a private Post-owned Drive folder. Update the existing Apps Script using this repository's `apps-script/Code.gs`, add script property `DRIVE_FOLDER_ID` with the folder ID and `SHEET_ID` with the intended Comms Queue spreadsheet ID (the TEST spreadsheet for previews), and deploy a new version of the existing web-app deployment. The Post's owner must authorize the Drive scope. The API lists only images in that folder, serves them only to authorized role holders, and never grants public sharing. Use the picker to select existing artwork, confirm permission and save the event. For email, use a separately approved publicly hosted Constant Contact library image URL.
+- A deploy preview is always test-only: it cannot write publish-ready queue statuses or invoke external handoffs, even if `HANDOFF_MODE=live`. Production live handoffs also require explicit configuration and reviewer/admin approval. Keep live handoffs disabled until tested separately.
+- Run policy/authorization regression tests with `node --test tests/editorial.test.mjs`.
+
+## Going live checklist (combined version)
+
+1. Real Comms Queue Sheet: paste `apps-script/Code.gs`, set Script property `SECRET` (new phrase); `SHEET_ID` is optional when the script is attached to that Sheet. Deploy as a web app (Execute as Me, Anyone).
+2. Netlify › Keys and secrets, **Live app** values: `APPS_SCRIPT_URL` (the /exec link), `APPS_SCRIPT_SECRET` (that phrase).
+3. Approvals and email hand-offs only reach the Sheet and Make on the live site **and** when `HANDOFF_MODE` = `live` there. Previews never queue or send anything.
+4. Optional: `WORKSPACE_EDITOR_KEY` and `WORKSPACE_REVIEWER_KEY` (16+ characters) for people who should edit or approve but not change settings. `WORKSPACE_KEY` stays the officer key.
+5. Optional: `DRIVE_FOLDER_ID` Script property for the shared pictures folder.
+
+Rollback: Netlify › Deploys › pick the previous published deploy › Publish deploy, or revert the merge commit on `main`. Tag `pre-combine-simple-today` marks The Orderly Room before the two lines of work were combined.

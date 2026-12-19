@@ -162,7 +162,7 @@ input[readonly]{background:#f1f3f6;color:#3b4652}
   .gfx-grid{grid-template-columns:1fr}
   .shell{grid-template-columns:minmax(0,1fr)}
   .sidebar{min-width:0;border-right:0;border-bottom:1px solid var(--line);padding:10px}
-  .sidebar nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
+  .sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
   .sidebar nav button{flex-direction:column;gap:4px;padding:10px 2px;font-size:.78rem;text-align:center;justify-content:center;line-height:1.15}
   .sidebar nav button.active{box-shadow:inset 0 -3px 0 var(--accent)}
   .side-bottom{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding-top:8px}
@@ -185,6 +185,45 @@ input[readonly]{background:#f1f3f6;color:#3b4652}
 .qstatus.review{background:#fff1c9;color:#7a5600}.qstatus.approved{background:#e3ebf5;color:var(--post)}.qstatus.done{background:#eaf4ee;color:var(--ok)}
 #shared-status span{flex:1}
 
+/* Editorial and image-library controls use the same Post 44 palette as the workspace. */
+.event-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;padding-block:.65rem;margin-bottom:1rem}
+.event-filters .field {margin:0}
+.imagebox canvas {max-width:100%;height:auto;display:block;border-radius:6px}
+.imagebox select {max-width:100%}
+button:disabled, input:disabled, textarea:disabled, select:disabled {opacity:.65;cursor:not-allowed}
+@media(max-width:640px){.event-filters{grid-template-columns:1fr;gap:.6rem}}
+
+.task-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.task-card{display:grid;align-content:start;gap:5px;text-align:left;padding:18px 22px;min-height:98px;border:1px solid #a9b8c9;border-left:5px solid var(--post);border-radius:8px;background:white;color:var(--ink);cursor:pointer}
+.task-card strong{font:700 1.28rem/1.2 var(--bold);color:var(--post)}
+.task-card span{font-size:1rem;line-height:1.4}
+.task-card:hover{background:#edf3fa;border-color:var(--post)}
+.workspace-info{margin:24px 0;padding:18px 0;border-block:1px solid var(--line)}
+.workspace-info p,.draft-note p{margin:5px 0 10px}
+.draft-note{margin:0 0 18px}
+.draft-note .status{width:fit-content}
+.task-bar{margin-bottom:20px}
+.weekly-summary summary,.howto summary{cursor:pointer;min-height:48px;padding:10px 0;font-weight:700;color:var(--post)}
+.weekly-summary[open]>summary{margin-bottom:14px}
+.small,.check,.channels label{min-height:48px}
+.hint,.sidebar nav button,.howto,.social-day{font-size:1rem}
+.sidebar button:focus-visible,a:focus-visible,summary:focus-visible,.task-card:focus-visible{outline:3px solid #124c89;outline-offset:3px}
+.field,.grid2>*{min-width:0}
+select,input,textarea,iframe,canvas{max-width:100%}
+.preview{margin-bottom:20px}
+@media(max-width:860px){
+  /* the menu stays visible on phones: Today replaced the separate start screen */
+  main{width:100%;min-width:0;margin:auto}
+}
+@media(max-width:600px){
+  .task-grid{grid-template-columns:minmax(0,1fr)}
+  .task-card{min-height:76px;padding:14px 16px}
+  .panel{padding:15px}
+  main{padding:20px 14px 40px}
+  h1{font-size:1.78rem}
+  .controls,.weekbar,.dayhead{align-items:stretch;flex-wrap:wrap}
+  .field.inline{display:block}
+  .hint,.lede,.status,.task-card{overflow-wrap:anywhere}
 /* ---------- Easy mode for older volunteers: big type, big buttons, plain status words ---------- */
 html{font-size:19px}
 .hint,.lede,small{color:#3a4250}
