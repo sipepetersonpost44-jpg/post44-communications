@@ -9,6 +9,7 @@ Layout: the workspace is in `site/` (`index.html`, `styles.css`, `app.js`, `asse
 | Endpoint | What it does | Never does |
 |---|---|---|
 | `GET /api/teamup-sync` | Reads Post 44's Teamup iCalendar feed on the server and returns it to the workspace, which updates events by Teamup ID (no duplicates) | Write to Teamup; reveal the feed address |
+| `GET/POST /api/store` | Shared workspace data in the Comms Queue Sheet (a `Workspace` tab it adds), plus Facebook rows on the `Queue` tab the Make publisher reads | Overwrite a record someone else changed first; mark anything Published; store pictures or the workspace key |
 | `POST /api/handoff` | Passes an **approved** item (named approver) to the matching Make webhook, with only whitelisted fields | Send or schedule email, post directly to Facebook, pass internal notes. In test mode (default) it sends nothing at all |
 
 Settings (Netlify › Project configuration › Environment variables). Set them there, never in code or chat:
@@ -20,6 +21,9 @@ Settings (Netlify › Project configuration › Environment variables). Set them
 | `HANDOFF_MODE` | Hand-offs | Leave unset for test mode. Set to `live` only after the Make webhooks are approved and tested. |
 | `MAKE_API_KEY` | Hand-offs (live) | The key in the Make webhook keychain; sent as `x-make-apikey`. |
 | `MAKE_WEBHOOK_EMAIL`, `MAKE_WEBHOOK_FACEBOOK`, `MAKE_WEBHOOK_DRIVE` | Hand-offs (live) | Make webhook addresses (must be `https://hook.<zone>.make.com/...`). |
+| `COMMS_SHEET_ID` | Shared storage | The ID of the "Post 44 Comms Queue" Google Sheet (the long code in its web address between `/d/` and `/edit`). |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Shared storage | The service account's address (ends in `iam.gserviceaccount.com`). |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` | Shared storage | The `private_key` value from the service account's JSON key file. Mark it **secret** in Netlify. |
 
 OptiSigns upload is defined but switched off until a test playlist exists and it has been tested.
 
@@ -49,6 +53,22 @@ If an event isn't in Teamup yet, it can be added here and downloaded as a Teamup
 
 ### Privacy
 Internal notes are never included in the email, the Facebook drafts, the Teamup file, the graphics or the slides. The Sensible Plan credit appears only in the workspace footer, never in member-facing outputs.
+
+## Shared storage (Post 44 Comms Queue Sheet)
+
+- Workspace data is shared through the Sheet: settings, events (without picture files), Facebook drafts, email reviews. One row per item on a `Workspace` tab, with who changed it and when.
+- If two people change the same item, the first save wins and the second person is told; nothing is silently overwritten.
+- Facebook approvals write to the existing `Queue` tab in the same format the Make Drafter uses (`FBDAY-YYYY-MM-DD`), so there are never two rows for one day. The workspace can set Needs review, APPROVED - FACEBOOK or Skip, never Published.
+- Pictures stay on the computer they were added on until Drive picture storage is switched on (a Google service account can't own files in a personal Google Drive, so pictures will go through Make's Google connection).
+- Anyone who can open the Sheet can read internal notes on the `Workspace` tab. Share it only with officers.
+
+Setting up the Google service account (free, about 15 minutes, using the Post's Google account):
+1. console.cloud.google.com → create a project called "Post 44 workspace".
+2. APIs & Services → Library → enable **Google Sheets API**.
+3. IAM & Admin → Service accounts → Create (name "post44-workspace"); no roles needed.
+4. Open it → Keys → Add key → JSON. Keep the file private; delete it from your computer once the values are in Netlify.
+5. In the Comms Queue Sheet, Share → paste the service account's address → **Editor**.
+6. Put the three values in Netlify's environment variables (table above).
 
 ## Brand
 - Primary American Legion brand mark (`assets/american-legion-brandmark.png`, TAL-brand-primary-RGB as supplied, unchanged), locked up with "Sipe-Peterson / Post 44" following the Legion sub-branding guidelines (mark, thin rule, two-line label).
@@ -80,7 +100,7 @@ Recommendation: option 1 for Post 44 (free, familiar, easy for the next officer 
 Preview first: push to a branch or open a pull request in the Post 44 GitHub repository; Netlify builds a deploy preview with its own link. Merge to the main branch only after approval. (For a pages-only look without the server, `site/` can still be dragged onto https://app.netlify.com/drop.)
 
 ## Rollback
-- Git: Phase 1 is on branch `phase1-server`. The version before it is tagged `pre-phase1-restore-point` (branch `post44-brand`); the original generic version is tagged `v1-generic-restore-point`.
-- Server only: unset `HANDOFF_MODE` (back to test mode) or remove `WORKSPACE_KEY` (server refuses everything) without redeploying.
+- Git: shared storage is on branch `phase2-shared-storage` (tag `pre-phase2-restore-point` marks the version before it). Phase 1 is on branch `phase1-server`. The version before it is tagged `pre-phase1-restore-point` (branch `post44-brand`); the original generic version is tagged `v1-generic-restore-point`.
+- Server only: unset `HANDOFF_MODE` (back to test mode), remove `COMMS_SHEET_ID` (back to this-computer-only storage; nothing in the Sheet is deleted), or remove `WORKSPACE_KEY` (server refuses everything). No redeploy needed.
 - Netlify: Deploys › select the previous deploy › Publish deploy.
 - Data: saved v1 data upgrades automatically and without loss (the email title "Post 44 News" becomes "This Week at Post 44"). The old version ignores the new fields, so rolling back keeps events.

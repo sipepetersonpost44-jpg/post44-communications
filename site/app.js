@@ -68,7 +68,7 @@ const view = { calFrom: '', calTo: '', emailFrom: '', emailTo: '', socialWeek: '
 
 function cur() { return db.posts[db.selected]; }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+  try { localStorage.setItem(KEY, JSON.stringify(db)); try { schedulePush(); } catch {} return true; }
   catch { notice('Browser storage is full. Save a backup and use smaller pictures.'); return false; }
 }
 function notice(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(notice.t); notice.t = setTimeout(() => el.classList.remove('show'), 3500); }
@@ -155,7 +155,7 @@ function renderHome() {
   const p = cur(), today = todayAz(), week = occurrences(p, today, dayAdd(today, 6));
   const draft = socialDraft(p, today), imp = p.lastImport;
   return `${head('BEST DAMN POST IN THE WEST', p.newsletterTitle, `${html(fmtLong(today))}. Events come from Teamup; this workspace turns them into the member email, Facebook posts, graphics and screens.`)}
-  ${syncLine(p)}${!imp ? `<p class="hint"><button class="linklike" data-page="calendar">Bring in events from Teamup</button></p>` : ''}
+  ${syncLine(p)}${sharedLine()}${!imp ? `<p class="hint"><button class="linklike" data-page="calendar">Bring in events from Teamup</button></p>` : ''}
   <div class="cards">
     <div class="card"><strong>${week.filter(live).length}</strong><span>events in the next 7 days</span></div>
     <div class="card"><strong>${week.filter((e) => e.cancelled).length}</strong><span>cancelled this week</span></div>
@@ -440,13 +440,16 @@ function socialDraft(p, date) {
 function renderSocial() {
   const p = cur(), ws = view.socialWeek || weekStart(todayAz());
   const days = Array.from({ length: 7 }, (_, i) => dayAdd(ws, i));
-  return `${head('FACEBOOK', 'Facebook Posts', 'A post for every day, drafted from your events. Edit the words, copy, and post them on Facebook or Instagram yourself.')}
+  const qOn = shared.status === 'ok';
+  return `${head('FACEBOOK', 'Facebook Posts', qOn ? 'A post for every day, drafted from your events. Edit the words, then send each day to the Comms Queue for approval. Nothing is posted from this page.' : 'A post for every day, drafted from your events. Edit the words, copy, and post them on Facebook yourself.')}
+  ${qOn ? `<div class="panel"><label class="field">Your name (recorded when you approve)<input id="my-name" maxlength="60" value="${html(whoAmI())}" autocomplete="name"></label></div>` : ''}
   <div class="panel weekbar">${btn('← Previous week', 'prev-week', 'secondary')}<strong>Week of ${html(fmtShort(ws))}</strong>${btn('Next week →', 'next-week', 'secondary')}</div>
   ${days.map((d) => { const s = socialDraft(p, d); const img = occurrences(p, d, d).find((e) => channelOn(e, 'social') && e.image && e.imageOk); return `<section class="panel day ${d === todayAz() ? 'today' : ''}">
     <div class="dayhead"><h2>${html(fmtLong(d))}${d === todayAz() ? ' <span class="chip">Today</span>' : ''}</h2>
       <label>Status <select data-social-status="${d}"><option value="draft" ${s.status === 'draft' ? 'selected' : ''}>Draft</option><option value="scheduled" ${s.status === 'scheduled' ? 'selected' : ''}>Scheduled</option><option value="posted" ${s.status === 'posted' ? 'selected' : ''}>Posted</option></select></label></div>
     <textarea data-social-text="${d}" rows="5" aria-label="Facebook post for ${html(fmtLong(d))}" placeholder="No event to promote. Write something, or leave blank.">${html(s.text)}</textarea>
     <div class="controls"><span class="hint">${s.auto ? 'Drafted from your events. Edit freely.' : 'Your edited version.'}${img ? ' Picture available from the event.' : ''}</span><div>${s.auto ? '' : `<button class="quiet" data-social-reset="${d}">Use automatic draft</button>`}<button class="secondary" data-social-copy="${d}">Copy</button></div></div>
+    ${qOn ? (() => { const q = queueFor(`FBDAY-${d}`), st = q?.status || ''; return `<div class="queue-row"><span class="qstatus ${st === 'Published' ? 'done' : st === 'APPROVED - FACEBOOK' ? 'approved' : st ? 'review' : ''}">${html(QUEUE_LABEL[st] || 'Not in the Comms Queue yet')}${st === 'Published' && q.publishedAt ? ` · ${html(q.publishedAt)}` : ''}</span>${st === 'Published' ? '' : `<div><button class="secondary small" data-queue-review="${d}">Send for review</button><button class="primary small" data-queue-approve="${d}">Approve for Facebook</button></div>`}</div>`; })() : ''}
   </section>`; }).join('')}`;
 }
 
@@ -587,9 +590,11 @@ function renderSetup() {
     ${syncLine(p)}
     <label class="field">Workspace key<input id="workspace-key" type="password" autocomplete="off" value="" placeholder="${workspaceKey() ? 'Saved in this browser' : 'From the officer who set up the server'}"></label>
     <div class="controls"><div>${btn('Save Key', 'save-key', 'secondary')}${btn(ic('teamup') + 'Test Teamup Sync', 'sync-teamup', 'secondary')}</div></div>
-    <p class="hint">The key is saved in this browser only and is not included in backups.</p></section>
+    <p class="hint">The key is saved in this browser only and is not included in backups.</p>
+    ${sharedLine()}
+    <label class="field">Your name (recorded with your changes)<input id="my-name" maxlength="60" value="${html(whoAmI())}" autocomplete="name"></label></section>
   <section class="panel"><h2>Where this information is kept</h2>
-    <p><strong>Event facts live in Teamup</strong>, which the Post already shares. Everything added in this workspace (pictures, where events appear, cancellations marked here, internal notes, Facebook drafts, email review) is saved <strong>only in this web browser on this computer</strong>.</p>
+    ${shared.status === 'ok' ? `<p><strong>Event facts live in Teamup.</strong> Everything else added here (where events appear, cancellations marked here, internal notes, Facebook drafts, email reviews) is shared through the Post 44 Comms Queue Google Sheet, so every volunteer with the workspace key sees the same thing. <strong>Pictures added from a computer stay on that computer</strong> until picture storage in Google Drive is switched on.</p>` : `<p><strong>Event facts live in Teamup</strong>, which the Post already shares. Everything added in this workspace (pictures, where events appear, cancellations marked here, internal notes, Facebook drafts, email review) is saved <strong>only in this web browser on this computer</strong>.</p>`}
     <ul class="plain"><li>Other volunteers can’t see it from their own computers.</li><li>Clearing the browser, or a new computer, loses it.</li><li>Handing over means saving a backup and giving the file to the next person.</li></ul>
     <div class="controls"><div>${btn(ic('download') + 'Save a Backup', 'backup', 'secondary')}${btn(ic('upload') + 'Open a Backup', 'restore', 'secondary')}</div></div>
     <p class="hint">Backups include internal notes, so keep them private. Save one at least weekly until shared storage is set up.</p></section>
@@ -635,6 +640,88 @@ function readEventForm(form) {
   };
 }
 
+// ---------- shared storage (Post 44 Comms Queue Sheet, through the server) ----------
+// Each piece of workspace data is one record: settings, an event (without its picture file), a day's Facebook draft,
+// an email review. This browser remembers which version of each record it last saw, so a record someone else changed
+// in the meantime is never overwritten: their version is kept and the change here is reported.
+const META_KEY = 'post44-shared-meta'; // kept apart from workspace data and backups
+let meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch { return {}; } })();
+const saveMeta = () => { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch {} };
+let shared = { status: 'off', at: '', message: '' }, queueRows = [];
+const SETTINGS_FIELDS = ['name', 'number', 'location', 'address', 'website', 'facebook', 'who', 'place', 'newsletterTitle', 'emailIntro', 'emailMarkUrl'];
+function localRecords(p) {
+  const out = new Map();
+  out.set(`settings:${p.id}`, Object.fromEntries(SETTINGS_FIELDS.map((k) => [k, p[k] ?? ''])));
+  for (const e of p.events) { const { image, ...rest } = e; out.set(`event:${e.id}`, { ...rest, image: /^https:\/\//.test(image || '') ? image : '', hasPictureHere: !!image && !/^https:/.test(image) }); }
+  for (const [d, v] of Object.entries(p.social || {})) out.set(`social:${d}`, v);
+  for (const [k, v] of Object.entries(p.review || {})) out.set(`review:${k}`, v);
+  return out;
+}
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function applyRecord(p, key, data) {
+  const [type, ...rest] = key.split(':'), id = rest.join(':');
+  if (type === 'settings') { if (data) for (const k of SETTINGS_FIELDS) if (k in data) p[k] = data[k]; return; }
+  if (type === 'event') {
+    const i = p.events.findIndex((e) => e.id === id);
+    if (!data) { if (i >= 0) p.events.splice(i, 1); return; }
+    const { hasPictureHere, ...ev } = data; const local = i >= 0 ? p.events[i] : null;
+    const merged = { ...ev, image: ev.image || (local && local.image) || '', imageOk: ev.image ? ev.imageOk : (local ? local.imageOk : false) };
+    if (i >= 0) p.events[i] = merged; else p.events.push(merged); return;
+  }
+  const bag = type === 'social' ? (p.social ||= {}) : (p.review ||= {});
+  if (data) bag[id] = data; else delete bag[id];
+}
+const sharedOn = () => !!workspaceKey() && !['unavailable', 'not-configured', 'unauthorised', 'no-access'].includes(shared.status);
+let pushTimer = null, pushing = false;
+function schedulePush() { if (!sharedOn() || pulling) return; clearTimeout(pushTimer); pushTimer = setTimeout(pushShared, 1500); }
+function whoAmI() { try { return localStorage.getItem('post44-my-name') || ''; } catch { return ''; } }
+let pulling = false;
+async function pullShared(quiet) {
+  if (!workspaceKey()) return;
+  pulling = true; const r = await callServer('/api/store'); pulling = false;
+  if (r.status !== 'ok') { shared = { status: r.status, at: shared.at, message: r.message || '' }; render(); if (!quiet) notice(SHARED_TEXT[r.status] || 'Shared storage unavailable.'); return; }
+  const p = cur(); let changed = 0;
+  for (const rec of r.records || []) {
+    if (meta[rec.key]?.updatedAt === rec.updatedAt) continue; // nobody else changed it
+    let data; try { data = JSON.parse(rec.data); } catch { continue; }
+    applyRecord(p, rec.key, data); meta[rec.key] = { updatedAt: rec.updatedAt, json: JSON.stringify(localRecords(p).get(rec.key) ?? null) }; changed++;
+  }
+  queueRows = r.queue || []; shared = { status: 'ok', at: r.at, message: '' }; saveMeta();
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {}
+  render(); if (!quiet && changed) notice(`${changed} update(s) from other volunteers.`);
+  await pushShared();
+}
+async function pushShared() {
+  if (pushing || !sharedOn()) return; pushing = true;
+  const p = cur(), local = localRecords(p), out = [];
+  for (const [key, data] of local) { const j = JSON.stringify(data); if (meta[key]?.json !== j) out.push({ key, data, base: meta[key]?.updatedAt || '' }); }
+  for (const key of Object.keys(meta)) if (!local.has(key) && meta[key].json !== 'null') out.push({ key, data: null, base: meta[key].updatedAt });
+  if (!out.length) { pushing = false; return; }
+  const r = await callServer('/api/store', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'save', by: whoAmI() || 'Workspace user', records: out.slice(0, 200) }) });
+  pushing = false;
+  if (r.status !== 'ok') { shared = { ...shared, status: r.status, message: r.message || '' }; render(); return; }
+  for (const s2 of r.saved || []) { const rec = out.find((x) => x.key === s2.key); meta[s2.key] = { updatedAt: s2.updatedAt, json: JSON.stringify(rec.data ?? null) }; }
+  for (const c of r.conflicts || []) { applyRecord(p, c.key, c.current.data); meta[c.key] = { updatedAt: c.current.updatedAt, json: JSON.stringify(localRecords(p).get(c.key) ?? null) }; }
+  shared.at = new Date().toISOString(); saveMeta(); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {}
+  if ((r.conflicts || []).length) { render(); notice(`${r.conflicts.length} item(s) were changed by ${r.conflicts[0].current.updatedBy || 'someone else'} first. Their version was kept; please check it.`); }
+  else if (document.querySelector('#shared-status')) document.querySelector('#shared-status').outerHTML = sharedLine();
+  if (out.length > 200) schedulePush();
+}
+const SHARED_TEXT = { ok: 'Shared with all Post 44 volunteers', off: 'On this computer only', 'not-configured': 'On this computer only: shared storage isn’t set up yet', 'no-access': 'On this computer only: the server can’t open the Comms Queue Sheet', unauthorised: 'On this computer only: workspace key missing or wrong', unavailable: 'On this computer only: no server here', unreachable: 'Couldn’t reach Google; changes are waiting on this computer', 'google-error': 'Google returned an error; changes are waiting on this computer', error: 'Couldn’t save to shared storage' };
+function sharedLine() { const ok = shared.status === 'ok'; return `<p class="status ${ok ? 'ok' : 'warn'}" id="shared-status">${ic('lock')} <span><strong>${html(SHARED_TEXT[shared.status] || SHARED_TEXT.off)}</strong>${ok && shared.at ? ` · saved ${html(fmtWhen(shared.at))}` : ''}</span></p>`; }
+const queueFor = (rowId) => queueRows.find((q) => q.rowId === rowId);
+const QUEUE_LABEL = { 'Needs review': 'Needs review', 'APPROVED - FACEBOOK': 'Approved, waiting to be posted', Published: 'Published', Skip: 'Skipped', 'Needs re-review - calendar changed': 'Needs another look: the calendar changed' };
+async function queueFacebook(date, status) {
+  const p = cur(), s2 = socialDraft(p, date), by = whoAmI();
+  if (!by) { notice('Add your name first (top of this page).'); return; }
+  if (status === 'APPROVED - FACEBOOK' && !s2.text.trim()) { notice('There’s nothing to approve for that day.'); return; }
+  if (status === 'APPROVED - FACEBOOK' && !confirm(`Approve this post for ${fmtLong(date)}? It goes in the Comms Queue as approved; nothing is posted from here.`)) return;
+  const evs = occurrences(p, date, date).filter((e) => channelOn(e, 'social') && live(e));
+  const r = await callServer('/api/store', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'queue', by, item: { rowId: `FBDAY-${date}`, type: 'Daily Facebook post', date: new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }), title: `${fmtDay(date)} at Post 44`, datetime: evs.map((e) => timeText(e)).filter(Boolean).join('; '), location: evs.map((e) => e.location).filter(Boolean).join('; '), draft: s2.text, status, teamupId: evs.map((e) => e.teamupUid).filter(Boolean).join(' ') } }) });
+  if (r.status === 'ok') { const q = queueFor(`FBDAY-${date}`); if (q) q.status = status; else queueRows.push({ rowId: `FBDAY-${date}`, status }); render(); notice(status === 'APPROVED - FACEBOOK' ? 'Approved in the Comms Queue.' : 'Sent to the Comms Queue for review.'); }
+  else notice(r.message || SHARED_TEXT[r.status] || 'Couldn’t reach the Comms Queue.');
+}
+
 // ---------- approved hand-offs (to Make via the server) ----------
 const HANDOFF_TEXT = { 'test-mode': 'Test run: nothing was sent', 'handed-off': 'Handed to Make', 'not-approved': 'Refused: not approved', 'not-configured': 'Not connected: server not set up', unauthorised: 'Not connected: workspace key missing or wrong', unavailable: 'Not connected: no server here', 'not-built': 'Not switched on yet', unreachable: 'Make didn’t respond', 'make-error': 'Make returned an error', error: 'Refused' };
 function handoffLog(p, kind) {
@@ -663,7 +750,7 @@ function action(a, el) {
     case 'import-teamup': $('#ics-input').value = ''; $('#ics-input').click(); break;
     case 'sync-teamup': syncTeamup(false); break;
     case 'handoff-email': { const rv = emailReview(p); if (!rv) { notice('Review the email first.'); break; } if (!confirm('Create a Constant Contact draft from this email? Nothing will be sent or scheduled.')) break; const [f] = emailRange(); handoff('email-draft', { subject: p.newsletterTitle, weekOf: f, name: `${p.newsletterTitle} ${f}`, html: emailHtml(p) }, { by: rv.by, at: rv.at }); break; }
-    case 'save-key': { const v = ($('#workspace-key')?.value || '').trim(); try { if (v) localStorage.setItem(SERVER_KEY, v); else localStorage.removeItem(SERVER_KEY); } catch {} render(); notice(v ? 'Workspace key saved in this browser.' : 'Workspace key removed from this browser.'); break; }
+    case 'save-key': { const v = ($('#workspace-key')?.value || '').trim(); try { if (v) localStorage.setItem(SERVER_KEY, v); else localStorage.removeItem(SERVER_KEY); } catch {} render(); notice(v ? 'Workspace key saved in this browser.' : 'Workspace key removed from this browser.'); if (v) pullShared(false); break; }
     case 'goto-calendar': go('calendar'); break;
     case 'export-teamup': { const items = p.events.filter((e) => !e.teamupUid && !e.sentToTeamup && channelOn(e, 'calendar') && e.status !== 'cancelled'); const bad = items.filter(calIssue); if (!items.length) { notice('Nothing to send. Everything is in Teamup.'); break; } if (bad.length) { notice('Fix the events listed first.'); break; } if (!confirm(`Download ${items.length} event(s) for Teamup? They’ll be marked as sent so they can’t be sent twice.`)) break; download(`post-${slug(p.number)}-for-teamup-${todayAz()}.csv`, teamupCsv(p, items), 'text/csv;charset=utf-8'); items.forEach((e) => { e.sentToTeamup = todayAz(); }); save(); render(); notice('File downloaded. Import it into Teamup, then bring the Teamup file back in here.'); break; }
     case 'mark-reviewed': { const by = $('#review-by').value.trim(); if (!by || !$('#review-ok').checked) { notice('Add your name and tick the box.'); break; } p.review = { ...(p.review || {}), [reviewKey()]: { by, at: new Date().toISOString(), hash: hashText(emailHtml(p)) } }; save(); render(); notice('Marked as reviewed.'); break; }
@@ -701,7 +788,9 @@ $('#ics-input').addEventListener('change', async (ev) => {
   save(); render(); notice(`Teamup import: ${r.added} new, ${r.updated} updated${r.missing ? `, ${r.missing} no longer in Teamup` : ''}.`);
 });
 document.addEventListener('click', (ev) => {
-  const t = ev.target.closest('[data-page],[data-action],[data-edit],[data-social-copy],[data-social-reset],[data-slide-download],[data-gfx-download]'); if (!t) return;
+  const t = ev.target.closest('[data-page],[data-action],[data-edit],[data-social-copy],[data-social-reset],[data-slide-download],[data-gfx-download],[data-queue-review],[data-queue-approve]'); if (!t) return;
+  if (t.dataset.queueReview) return queueFacebook(t.dataset.queueReview, 'Needs review');
+  if (t.dataset.queueApprove) return queueFacebook(t.dataset.queueApprove, 'APPROVED - FACEBOOK');
   if (t.dataset.page) return go(t.dataset.page);
   if (t.dataset.action) return action(t.dataset.action, t);
   const p = cur();
@@ -731,6 +820,7 @@ document.addEventListener('change', (ev) => {
   }
   if (t.id === 'sign-days') { view.signDays = +t.value; render(); }
   if (t.id === 'gfx-event') { view.gfx = t.value; render(); }
+  if (t.id === 'my-name') { try { localStorage.setItem('post44-my-name', t.value.trim()); } catch {} }
 });
 document.addEventListener('submit', (ev) => {
   ev.preventDefault(); const p = cur();
@@ -758,4 +848,5 @@ document.addEventListener('submit', (ev) => {
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('#slideshow').hidden) stopSlides(); });
 render();
 // Quietly refresh from Teamup on open when a key is saved and the last sync is over 30 minutes old.
-{ const p = cur(), last = Date.parse(p.sync?.at || 0); if (workspaceKey() && (!last || Date.now() - last > 30 * 60e3)) syncTeamup(true); }
+(async () => { if (!workspaceKey()) return; await pullShared(true); const p = cur(), last = Date.parse(p.sync?.at || 0); if (!last || Date.now() - last > 30 * 60e3) await syncTeamup(true); })();
+window.addEventListener('focus', () => { if (workspaceKey() && shared.status === 'ok') pullShared(true); });
