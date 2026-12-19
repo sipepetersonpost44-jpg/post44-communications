@@ -141,7 +141,7 @@ function applyBrand() {
   document.querySelectorAll('.sidebar [data-page]').forEach((b) => { b.classList.toggle('active', b.dataset.page === navPage); if (b.dataset.page === navPage) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
 const TITLES = { home: 'Today', events: 'Calendar', calendar: 'Teamup', email: 'Email', social: 'Facebook', graphics: 'Graphics', signage: 'Screens', setup: 'Post Setup', officer: 'Officer tools' };
-const OFFICER_PAGES = ['officer', 'calendar', 'graphics', 'signage', 'setup'];
+const OFFICER_PAGES = ['officer', 'calendar', 'signage', 'setup'];
 const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-${n}"></use></svg>`;
 function head(eyebrow, title, desc = '', right = '') {
   return `<div class="pagehead"><div><p class="eyebrow">${html(eyebrow)}</p><h1>${html(title)}</h1>${desc ? `<p class="lede">${desc}</p>` : ''}</div>${right}</div>`;
@@ -612,7 +612,7 @@ function renderOfficer() {
   const item = (pg, icon, title, text) => `<button class="tool" data-page="${pg}">${ic(icon)}<span><strong>${title}</strong><br>${text}</span></button>`;
   return `${head('FOR OFFICERS', 'Officer tools', 'Volunteers don’t need anything on this page.')}
   ${syncLine(cur())}${sharedLine()}
-  <div class="tools">${item('calendar', 'teamup', 'Teamup', 'Sync, file import, events not in Teamup yet')}${item('graphics', 'graphics', 'Graphics', 'Facebook, Teamup and screen pictures')}${item('signage', 'signage', 'Screens', 'OptiSigns slides and slideshow')}${item('setup', 'setup', 'Post Setup', 'Details, help contact, server, backups')}</div>
+  <div class="tools">${item('calendar', 'teamup', 'Teamup', 'Sync, file import, events not in Teamup yet')}${item('signage', 'signage', 'Screens', 'OptiSigns slides and slideshow')}${item('setup', 'setup', 'Post Setup', 'Details, help contact, server, backups')}</div>
   <section class="panel"><h2>${ic('lock')}Set up a volunteer’s computer or phone</h2>
     <p>Makes a personal link. When the volunteer opens it once, their device is set up with their name, and they never type a key.</p>
     ${workspaceKey() ? `<label class="field">Volunteer’s name<input id="setup-name" maxlength="60" value="${html(view.setupName || '')}"></label>

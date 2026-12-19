@@ -108,4 +108,4 @@ Volunteers open the site and land on **Today**: tomorrow's Facebook post, this w
 
 - **Help contact:** Officer tools › Post Setup › "Who volunteers text for help" and "Their mobile number". If something isn't connected, Today says "Please text Lisa" with a tap-to-text number. Technical details only appear in Officer tools.
 - **Setting up a volunteer:** Officer tools › "Set up a volunteer's computer or phone" makes a personal link holding the workspace key and their name. Opening it once sets up that device and removes the link from the address bar. Treat links like house keys; if one leaks, change `WORKSPACE_KEY` and send new links.
-- Teamup, Graphics, Screens, Post Setup and backups are all still there, under **Officer tools**.
+- Graphics is in the main menu for everyone. Teamup, Screens, Post Setup and backups are under **Officer tools**.
