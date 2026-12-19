@@ -79,29 +79,25 @@ Connecting the Sheet (about 5 minutes, signed in as the Post's Google account; n
 - Icons: Lucide (ISC licence), `assets/icons/lucide-sprite.svg`.
 - In emails the brand mark appears only once its web address is added under Post Setup (upload it to Constant Contact's Library and copy the image link). Until then the email uses "American Legion" in text.
 
-## Where the data lives (read before relying on it)
-Event facts live in **Teamup**, which the Post already shares. Everything added in the workspace (pictures, channel choices, cancellations marked here, internal notes, Facebook drafts, email review) is stored in **the browser's local storage on one computer** (key `sensible-post-v1`).
+## Where the data lives
 
-What that means:
-- **Shared access:** none. Each volunteer's browser has its own separate copy.
-- **Handover:** only by Post Setup › Save a Backup, then giving the file to the next person (who uses Open a Backup).
-- **Backups:** manual. Clearing browser data, a new computer or a different browser loses everything not in a backup.
-- **Continuity:** acceptable for one officer running a trial. It is not a shared organisational database and must not be treated as one.
+| Data | Where | Shared? |
+|---|---|---|
+| Event facts (title, date, time, place, repeats) | Teamup | Yes: Teamup is the source |
+| Workspace data: settings, channels, cancellations marked here, internal notes, Facebook drafts, email reviews | Comms Queue Sheet, `Workspace` tab (when `APPS_SCRIPT_URL` and `APPS_SCRIPT_SECRET` are set) | Yes, for everyone with the workspace key |
+| Facebook approvals | Comms Queue Sheet, `Queue` tab | Yes, and read by the Make publisher |
+| Pictures added to events | The browser they were added in | Not yet (Drive storage is a later step) |
+| Workspace key, your name, sync bookkeeping | That browser only | No, and never in backups |
 
-Because Teamup holds the facts, the worst-case loss is the workspace layer (pictures, notes, drafts), and a fresh Teamup import rebuilds the event list.
-
-### Recommended shared-data options (not built; awaiting approval)
-1. **Google Sheet + Apps Script web app (free):** the workspace reads and writes one sheet. The script runs as the Post's Google account, and access can be limited to named Google accounts. Built-in version history and an easy export. Best fit if the Post has a shared Google account.
-2. **Netlify Identity + Netlify Blobs (free tier):** invite-only volunteer logins on the existing Netlify site, with data stored by Netlify. Netlify reversed its deprecation of Identity in February 2026, so it is still supported. Keeps everything on one platform.
-3. **Supabase free tier:** a proper database with logins and row-level security. Most robust, but the most setup, and free projects pause when inactive.
-
-Recommendation: option 1 for Post 44 (free, familiar, easy for the next officer to inspect), with weekly backups until it's in place.
+Without the Sheet settings, the workspace falls back to storing everything in that browser, and Post Setup says so. Backups (Post Setup › Save a Backup) still work in both modes and include internal notes, so keep them private. The Sheet's own version history (File › Version history) is the backup for shared data.
 
 ## Deploying
 Preview first: push to a branch or open a pull request in the Post 44 GitHub repository; Netlify builds a deploy preview with its own link. Merge to the main branch only after approval. (For a pages-only look without the server, `site/` can still be dragged onto https://app.netlify.com/drop.)
 
 ## Rollback
-- Git: shared storage is on branch `phase2-shared-storage` (tag `pre-phase2-restore-point` marks the version before it). Phase 1 is on branch `phase1-server`. The version before it is tagged `pre-phase1-restore-point` (branch `post44-brand`); the original generic version is tagged `v1-generic-restore-point`.
-- Server only: unset `HANDOFF_MODE` (back to test mode), remove `COMMS_SHEET_ID` (back to this-computer-only storage; nothing in the Sheet is deleted), or remove `WORKSPACE_KEY` (server refuses everything). No redeploy needed.
-- Netlify: Deploys › select the previous deploy › Publish deploy.
-- Data: saved v1 data upgrades automatically and without loss (the email title "Post 44 News" becomes "This Week at Post 44"). The old version ignores the new fields, so rolling back keeps events.
+
+- **Before merging:** close pull request #1 or leave it unmerged; the live site is unaffected.
+- **After merging:** in Netlify, Deploys › pick the previous production deploy › Publish deploy (instant). Or revert the merge commit on GitHub, which redeploys `main`.
+- **Settings only, no redeploy needed:** set `APPS_SCRIPT_URL` to `off` to stop shared storage (each browser falls back to its own copy; nothing in the Sheet is deleted); leave `HANDOFF_MODE` unset to keep hand-offs in test mode; remove `WORKSPACE_KEY` to make the server refuse everything.
+- **Script:** in the Sheet, Extensions › Apps Script › Deploy › Manage deployments › Archive stops the connector immediately.
+- **Data:** older saved data upgrades automatically and without loss; older versions ignore the new fields.
