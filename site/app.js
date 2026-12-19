@@ -1,6 +1,6 @@
 'use strict';
 import { AUDIENCES, classifyAudience, permitted, cleanTitle, publicCopy, cleanCopy, draftIssue, occurrenceKey } from './editorial.mjs';
-import { brandEmail, announcementRows, announcementIssue, paragraphs, safeHttps } from './email-template.mjs';
+import { brandEmail, announcementRows, announcementIssue, paragraphs, emailSection, emailEventCard, emailFeature, dateRangeLabel, previewEmail } from './email-template.mjs';
 // American Legion Sipe-Peterson Post 44 communications workspace. Powered by The Sensible Plan.
 // Teamup is the source of event facts. Workspace data (pictures, channels, notes, drafts) stays in this browser
 // under its own key until a shared store is approved. Member-facing outputs carry only Post 44 branding.
@@ -415,25 +415,27 @@ function isAnnouncement() { return view.emailMode==='announcement'; }
 function announcementKeys(p) { return Object.keys(p.editorial||{}).filter(k=>k.startsWith('announcement-')).reverse(); }
 function initAnnouncement(p) { if(!view.announcementId) view.announcementId=announcementKeys(p)[0]||'announcement-'+uid(); }
 function emailEditorial(p) { const saved=(p.editorial ||= {})[reviewKey()]; return saved || (!isAnnouncement()&&emailRange()[0]===defaultEmailMonday()&&p.emailIntro?{intro:p.emailIntro}:{}); }
-function emailSubject(p) { return isAnnouncement()?cleanCopy(emailEditorial(p).subject):p.newsletterTitle; }
+function emailSubject(p) { return isAnnouncement()?cleanCopy(emailEditorial(p).subject):p.newsletterTitle+' | '+dateRangeLabel(...emailRange()); }
 function emailIssue(p) { return isAnnouncement()?announcementIssue(emailEditorial(p)):''; }
 function emailFileKey() { return isAnnouncement()?reviewKey():emailRange()[0]; }
 function setEditorial(p,k,v) { (p.editorial ||= {})[reviewKey()]={...emailEditorial(p),[k]:v}; save(); }
 function futureEditorialEvents(p) { const [,t]=emailRange(); return occurrences(p,dayAdd(t,1),dayAdd(t,60)).filter(e=>eligible(e,'email')&&live(e)).map(outward); }
 function editorialSelect(label,id,events,selected) { return `<label class="field">${label}<select id="${id}"><option value="">None</option>${events.map(e=>`<option value="${html(occurrenceKey(e))}" ${selected===occurrenceKey(e)?'selected':''}>${html(fmtShort(e.date)+' · '+e.title)}</option>`).join('')}</select></label>`; }
-function emailPicture(e){return e.imageOk&&safeHttps(e.emailImageUrl)?`<div style="margin:12px 0"><img src="${html(safeHttps(e.emailImageUrl))}" alt="${html(e.title)}" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0"></div>`:'';}
-function editorialCard(e,label) { return e ? `<tr><td style="padding:18px 28px;background:#f1f4f8;border-bottom:1px solid #dce3ed"><div style="font:bold 13px Arial;color:${RED};letter-spacing:1px">${html(label)}</div><div style="font:bold 23px Arial;color:${BLUE};margin:7px 0">${html(e.title)}</div><div style="font:bold 16px Arial;color:${BLUE}">${html(fmtLong(e.date))}${timeText(e)?' · '+html(timeText(e)):''}</div><div style="font:16px/1.5 Arial;color:#1d2733;margin-top:6px">${html(e.details).replace(/\n/g,'<br>')}</div>${emailPicture(e)}</td></tr>` : ''; }
-function emailEvents(p) { const [f, t] = emailRange(); return occurrences(p, f, t).filter((e) => channelOn(e, 'email')).map(outward); }
+function editorialCard(e,label) {return e?emailFeature({label,title:e.title,date:fmtLong(e.date),time:timeText(e),location:e.location,details:e.details,imageUrl:e.imageOk?e.emailImageUrl:'',imageAlt:e.title}):'';}
+function emailEvents(p) { const [f,t]=emailRange(); return occurrences(p,f,t).filter(e=>channelOn(e,'email')).map(outward); }
 function emailHtml(p) {
-  if(isAnnouncement()) {
+  if(isAnnouncement()){
     const ed=emailEditorial(p);
-    return brandEmail({post:p,subject:emailSubject(p)||'Post 44 announcement',headline:cleanCopy(ed.headline)||'Your announcement headline',subheading:cleanCopy(ed.subheading),rows:announcementRows(ed)});
+    return brandEmail({post:p,subject:emailSubject(p)||'Post 44 announcement',headline:cleanCopy(ed.headline)||'Your announcement headline',rows:announcementRows(ed)});
   }
-  const evs = emailEvents(p), [f, t] = emailRange(), ed=emailEditorial(p), featured=evs.find(e=>occurrenceKey(e)===ed.featured&&live(e)&&e.status!=='tentative'), future=futureEditorialEvents(p), dates=[...new Set([ed.save1,ed.save2])].filter(Boolean).map(k=>future.find(e=>occurrenceKey(e)===k)).filter(Boolean);
-  const groups = [...new Set(evs.map((e) => e.date))];
-  const font = 'Arial,Helvetica,sans-serif';
-  const rows = groups.map((d) => `<tr><td style="padding:14px 26px 5px;font:bold 17px ${font};color:${BLUE};border-top:1px solid #dde3ea">${html(fmtLong(d))}</td></tr>` + evs.filter((e) => e.date === d).map((e) => `<tr><td style="padding:3px 26px 11px;font:16px/1.55 ${font};color:#1d2733">${e.cancelled ? `<strong style="font-size:18px;color:#6b7280;text-decoration:line-through">${html(e.title)}</strong> <strong style="color:${RED}">CANCELLED</strong>` : `<strong style="font-size:18px;color:${BLUE}">${html(e.title)}</strong>${e.status === 'tentative' ? ' <em style="color:#8a6a10">(details to be confirmed)</em>' : ''}${timeText(e) ? `<br><span style="color:${RED};font-weight:bold">${html(timeText(e))}</span>` : ''}${e.location ? ` · ${html(e.location)}` : ''}${e.details ? `<br>${html(e.details).replace(/\n/g,'<br>')}` : ''}${emailPicture(e)}`}</td></tr>`).join('')).join('');
-  return brandEmail({post:p,subject:emailSubject(p),headline:p.newsletterTitle,subheading:fmtLong(f)+' – '+fmtLong(t),rows:`${ed.intro ? `<tr><td style="padding:20px 26px 4px">${paragraphs(ed.intro)}</td></tr>` : ''}${editorialCard(featured,'FEATURED EVENT')}${rows || `<tr><td style="padding:24px 26px;font:16px ${font}">No events scheduled for these dates.</td></tr>`}${dates.map(e=>editorialCard(e,'SAVE THE DATE')).join('')}`});
+  const evs=emailEvents(p),[f,t]=emailRange(),ed=emailEditorial(p),featured=evs.find(e=>occurrenceKey(e)===ed.featured&&live(e)&&e.status!=='tentative'),future=futureEditorialEvents(p),dates=[...new Set([ed.save1,ed.save2])].filter(Boolean).map(k=>future.find(e=>occurrenceKey(e)===k)).filter(Boolean);
+  const cards=evs.map((e,i)=>emailEventCard({date:fmtLong(e.date),title:e.title,time:timeText(e)||(/^post closed$/i.test(e.title)?'Closed all day':''),location:e.location,cancelled:e.cancelled,tentative:e.status==='tentative',alternate:i%2===1})).join('');
+  return brandEmail({post:p,subject:emailSubject(p),headline:dateRangeLabel(f,t),rows:
+    (ed.intro?emailSection('',paragraphs(ed.intro)):'')+
+    editorialCard(featured,featured?'Featured · '+featured.title:'')+
+    emailSection('This Week at Scottsdale American Legion',cards||'<p>No events scheduled for these dates.</p>',{accent:BLUE})+
+    dates.map(e=>editorialCard(e,'Save the Date · '+fmtShort(e.date))).join('')
+  });
 }
 function reviewKey() { if(isAnnouncement()){initAnnouncement(cur());return view.announcementId;}return emailRange().join('_'); }
 function hashText(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); }
@@ -455,10 +457,10 @@ ${field('Subheading (optional)','subheading',160,'Date, time or short introducti
 <p class="hint">Use a publicly accessible HTTPS image from the Constant Contact library, not a private Drive link.</p>
 ${field('Image URL','imageUrl',1000,'https://','url')}${field('Image description (alt text)','imageAlt',180,'Describe the image')}
 ${field('Button text','ctaLabel',60,'View event details')}${field('Button link','ctaUrl',1000,'https://','url')}</details>
-<p class="hint">The approved logo, colours, address and footer are built in. Your text is saved as a draft.</p>`;
+<p class="hint">The existing Constant Contact banner, colours, contact details and footer are built in. Your text is saved as a draft.</p>`;
 }
 function refreshEmailPreview(p) {
-  const frame=$('#email-frame');if(frame)frame.srcdoc=emailHtml(p);
+  const frame=$('#email-frame');if(frame)frame.srcdoc=previewEmail(emailHtml(p));
   const r=emailReview(p), box=$('.review'), issue=emailIssue(p);
   if(box&&box.classList.contains('done')!==!!r){box.classList.toggle('done',!!r);box.innerHTML=reviewPanel(p);if(!canReview())box.querySelectorAll('input,button').forEach(el=>el.disabled=true);}
   const validation=$('#email-validation');if(validation)validation.textContent=issue;
@@ -483,7 +485,7 @@ function renderEmail() {
       ${handoffLog(p, 'email-draft')}</div>
     <details class="howto"><summary>How to use it in Constant Contact</summary><ol><li>Create an email and choose <strong>Custom Code</strong>.</li><li>Paste the copied code.</li><li>Send yourself a test before scheduling.</li></ol></details>
   </div>
-  <section class="preview"><h2>Preview</h2><iframe title="Email preview" id="email-frame" srcdoc="${html(emailHtml(p))}"></iframe></section>`;
+  <section class="preview"><h2>Preview</h2><iframe title="Email preview" id="email-frame" srcdoc="${html(previewEmail(emailHtml(p)))}"></iframe></section>`;
 }
 
 // ---------- Facebook ----------
@@ -646,8 +648,8 @@ function renderSetup() {
     <label class="field">Usual event location<input name="place" value="${html(p.place)}"></label>
     <label class="field">Teamup “Who” for events added here<input name="who" value="${html(p.who)}"></label>
   </div>
-  <label class="field">Brand mark web address for emails (optional — approved mark included by default)<input name="emailMarkUrl" type="url" value="${html(p.emailMarkUrl || '')}" placeholder="https://"></label>
-  <p class="hint">Emails can only show pictures stored online. Upload the brand mark to Constant Contact’s Library, copy its image link, and paste it here. Until then the email shows “American Legion” in text.</p><button class="primary" type="submit">Save Post Details</button></form>
+  <label class="field">Email banner for other posts (optional)<input name="emailMarkUrl" type="url" value="${html(p.emailMarkUrl || '')}" placeholder="https://"></label>
+  <p class="hint">Post 44 email templates use the existing full-width banner, social icons and footer from the Constant Contact Library. These are fixed to match the published branding.</p><button class="primary" type="submit">Save Post Details</button></form>
   <section class="panel"><h2>American Legion brand mark</h2>
     <div class="imagebox"><div>${p.brandmark || markReady ? `<img src="${html(p.brandmark || MARK_PATH)}" alt="American Legion brand mark">` : '<p class="hint">Not added yet.</p>'}</div><div>
       <p>${p.brandmark || markReady ? 'The approved primary brand mark is in place. ' : ''}Use only the approved modern brand mark (not the circular emblem), from <a href="https://www.legion.org/about/media-toolkits/brand-marks-guidelines" target="_blank" rel="noopener">legion.org</a>. It is used unchanged, beside the Post name, as the Legion’s sub-branding guidelines show.</p>
