@@ -2,14 +2,14 @@
 export const AUDIENCES = {auto:'Automatic classification', public:'Public promotion', members:'Members only', internal:'Internal / staff only', review:'Needs classification'};
 const PRIVATE = /\b(?:set[ -]?up|tear[ -]?down|room set|clean[ -]?up|staff only|internal|private|office hours|appointment[s]? only|service officer|planning meeting|committee meeting|board meeting|executive (?:committee|board)|inventory|rehearsal|prep(?:aration)?)\b/i;
 const MEMBER = /\b(?:meeting|membership|poppy making|training|general assembly)\b/i;
-const PUBLIC = /\b(?:breakfast|brunch|lunch|dinner|buffet|bingo|karaoke|happy hour|raffle|queen of hearts|music|band|show|dance|concert|motown|entertainment|birthday|anniversary|celebrat\w*|party|fundraiser|parade|parada|pajama|holiday|christmas|new year|thanksgiving|veterans day|memorial day|remembrance|closed|open\s+\d|football|soccer|ceremony|trivia|fish fry|steak night|game day)\b/i;
+const PUBLIC = /\b(?:breakfast|brunch|lunch|dinner|buffet|bingo|karaoke|happy hour|raffle|queen of hearts|music|band|show|dance|concert|motown|entertainment|birthday|anniversary|celebrat\w*|party|fundraiser|parade|parada|pajama|holiday|christmas|new year(?:[’\x27]?s)?|thanksgiving|veterans day|memorial day|remembrance|closed|open\s*(?:at\s*)?\d|opening hours|football|soccer|ceremony|trivia|fish fry|steak night|game day)\b/i;
 export function classifyAudience(event) {
   const title = String(event.title || '');
   // Never automatically expose clearly private source entries, even with an old 'public' default.
   if (PRIVATE.test(title) || /\b(?:private event|internal only|staff only|not for publication|do not publish)\b/i.test(event.details || '')) return 'internal';
   if (['public','members','internal','review'].includes(event.audience)) return event.audience;
   if (MEMBER.test(title)) return 'members';
-  if (PUBLIC.test(title)) return 'public';
+  if (PUBLIC.test(title) || /^open\b.*\blast call\b/i.test(title) || /\bnew years? eve\b/i.test(title)) return 'public';
   return 'review';
 }
 export function permitted(event, channel) {
@@ -41,7 +41,10 @@ export function cleanTitle(event) {
   }
   if (/^us space force\s+7th birthday$/i.test(t)) return 'U.S. Space Force – 7th Birthday';
   if (/^post closed$/i.test(t)) return 'Post Closed';
-  if (/^open\s+\d.*last call/i.test(t)) return /12-24$/.test(event.date||'')?'Christmas Eve Hours':t;
+  if (/^open\b.*last call/i.test(t)) return /12-24$/.test(event.date||'')?'Christmas Eve Hours':t;
+  if (/^new years? eve.*viva lost wages/i.test(t)) return 'New Year’s Eve – Viva Lost Wages';
+  if (/^barbs new year day pajama party/i.test(t)) return 'Barb’s New Year’s Day Pajama Party';
+  if (/^new year karaoke with john/i.test(t)) return 'New Year’s Day Karaoke with John';
   if (/^the ultimate big band show & dance$/i.test(t)) return 'The Ultimate Big Band Show & Dance';
   return t.replace(/!{2,}/g,'!').replace(/\s*-\s*$/, '');
 }
