@@ -26,9 +26,10 @@ const publicQueue = (q) => q.map(({ notes, ...rest }) => rest); // the human not
 
 function fail(e) {
   if (e instanceof GoogleError) {
-    if (e.stage === 'key' || e.stage === 'auth') return json(503, { status: 'not-configured', message: 'The Sheet connection settings are wrong or incomplete (check the Apps Script link and secret).' });
+    if (e.stage === 'key') return json(503, { status: 'not-configured', message: 'APPS_SCRIPT_URL must be the script’s web app link (https://script.google.com/macros/s/…/exec).' });
+    if (e.stage === 'auth') return json(503, { status: 'not-configured', message: 'The script refused the secret: APPS_SCRIPT_SECRET in Netlify must match SECRET in the script’s Script properties exactly.' });
     if (e.status === 403 || e.status === 404) return json(503, { status: 'no-access', message: 'The server can’t open the Comms Queue Sheet. Check the Apps Script is deployed from the right Sheet (or, for a service account, that the Sheet is shared with it as Editor).' });
-    return json(502, { status: 'google-error', message: `Google returned ${e.status}.` });
+    return json(502, { status: 'google-error', message: e.detail || `Google returned ${e.status}.` });
   }
   return json(502, { status: 'unreachable', message: 'Google did not respond. Your changes are still on this computer; try again.' });
 }

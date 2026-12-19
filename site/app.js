@@ -708,7 +708,7 @@ async function pushShared() {
   if (out.length > 200) schedulePush();
 }
 const SHARED_TEXT = { ok: 'Shared with all Post 44 volunteers', off: 'On this computer only', 'not-configured': 'On this computer only: shared storage isn’t set up yet', 'no-access': 'On this computer only: the server can’t open the Comms Queue Sheet', unauthorised: 'On this computer only: workspace key missing or wrong', unavailable: 'On this computer only: no server here', unreachable: 'Couldn’t reach Google; changes are waiting on this computer', 'google-error': 'Google returned an error; changes are waiting on this computer', error: 'Couldn’t save to shared storage' };
-function sharedLine() { const ok = shared.status === 'ok'; return `<p class="status ${ok ? 'ok' : 'warn'}" id="shared-status">${ic('lock')} <span><strong>${html(SHARED_TEXT[shared.status] || SHARED_TEXT.off)}</strong>${ok && shared.at ? ` · saved ${html(fmtWhen(shared.at))}` : ''}</span></p>`; }
+function sharedLine() { const ok = shared.status === 'ok'; return `<p class="status ${ok ? 'ok' : 'warn'}" id="shared-status">${ic('lock')} <span><strong>${html(SHARED_TEXT[shared.status] || SHARED_TEXT.off)}</strong>${ok && shared.at ? ` · saved ${html(fmtWhen(shared.at))}` : ''}${!ok && shared.message ? `<br><small>${html(shared.message)}</small>` : ''}</span></p>`; }
 const queueFor = (rowId) => queueRows.find((q) => q.rowId === rowId);
 const QUEUE_LABEL = { 'Needs review': 'Needs review', 'APPROVED - FACEBOOK': 'Approved, waiting to be posted', Published: 'Published', Skip: 'Skipped', 'Needs re-review - calendar changed': 'Needs another look: the calendar changed' };
 async function queueFacebook(date, status) {

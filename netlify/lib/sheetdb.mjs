@@ -18,9 +18,10 @@ async function script(op, args = {}) {
     // Apps Script answers a POST with a redirect to the result; fetch follows it.
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ secret: env('APPS_SCRIPT_SECRET'), op, ...args }), signal: AbortSignal.timeout(20000) });
   } catch { throw new Error('unreachable'); }
-  if (!res.ok) throw new GoogleError('sheets', res.status);
-  let j; try { j = await res.json(); } catch { throw new GoogleError('sheets', 502); }
-  if (!j.ok) throw j.error === 'secret' ? new GoogleError('auth', 401) : new GoogleError('sheets', j.error === 'no-tab' ? 404 : 400);
+  if (!res.ok) throw Object.assign(new GoogleError('sheets', res.status), { detail: `The script link answered ${res.status}. Check it ends in /exec and was copied from Deploy › Manage deployments.` });
+  const text = await res.text(); let j;
+  try { j = JSON.parse(text); } catch { throw Object.assign(new GoogleError('sheets', 502), { detail: /<html|<!doctype/i.test(text) ? 'The script link returned a Google page instead of data. In the script, check Deploy › Manage deployments › Who has access is "Anyone", then use that deployment’s link.' : 'The script returned something unexpected.' }); }
+  if (!j.ok) throw j.error === 'secret' ? new GoogleError('auth', 401) : Object.assign(new GoogleError('sheets', j.error === 'no-tab' ? 404 : 400), { detail: `The script reported: ${j.error}.` });
   return j.result;
 }
 const enc = encodeURIComponent;
