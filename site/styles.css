@@ -182,3 +182,11 @@ input[readonly]{background:#f1f3f6;color:#3b4652}
 .qstatus{font-weight:700;font-size:.9rem;padding:4px 10px;border-radius:20px;background:#eef1f4;color:var(--muted)}
 .qstatus.review{background:#fff1c9;color:#7a5600}.qstatus.approved{background:#e3ebf5;color:var(--post)}.qstatus.done{background:#eaf4ee;color:var(--ok)}
 #shared-status span{flex:1}
+
+/* Editorial and image-library controls use the same Post 44 palette as the workspace. */
+.event-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;padding-block:.65rem;margin-bottom:1rem}
+.event-filters .field {margin:0}
+.imagebox canvas {max-width:100%;height:auto;display:block;border-radius:6px}
+.imagebox select {max-width:100%}
+button:disabled, input:disabled, textarea:disabled, select:disabled {opacity:.65;cursor:not-allowed}
+@media(max-width:640px){.event-filters{grid-template-columns:1fr;gap:.6rem}}
