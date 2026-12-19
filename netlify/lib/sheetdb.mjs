@@ -6,16 +6,17 @@
 import { sheets, googleConfigured, GoogleError } from './google.mjs';
 export { GoogleError };
 
-const viaScript = () => !!(process.env.APPS_SCRIPT_URL && process.env.APPS_SCRIPT_SECRET);
+const env = (k) => (process.env[k] || '').trim();
+const viaScript = () => !!(env('APPS_SCRIPT_URL') && env('APPS_SCRIPT_SECRET') && env('APPS_SCRIPT_URL') !== 'off');
 export const sheetConfigured = () => viaScript() || googleConfigured();
 
 async function script(op, args = {}) {
-  const url = process.env.APPS_SCRIPT_URL;
+  const url = env('APPS_SCRIPT_URL');
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) throw new GoogleError('key', 0);
   let res;
   try {
     // Apps Script answers a POST with a redirect to the result; fetch follows it.
-    res = await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ secret: process.env.APPS_SCRIPT_SECRET, op, ...args }), signal: AbortSignal.timeout(20000) });
+    res = await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ secret: env('APPS_SCRIPT_SECRET'), op, ...args }), signal: AbortSignal.timeout(20000) });
   } catch { throw new Error('unreachable'); }
   if (!res.ok) throw new GoogleError('sheets', res.status);
   let j; try { j = await res.json(); } catch { throw new GoogleError('sheets', 502); }
