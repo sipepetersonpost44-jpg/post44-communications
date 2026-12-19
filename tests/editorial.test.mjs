@@ -43,3 +43,9 @@ test('role keys enforce permissions and preview fails closed',async()=>{
  const res=await handoff(makeReq(process.env.WORKSPACE_REVIEWER_KEY),{deploy:{context:'deploy-preview'}});
  assert.equal((await res.json()).status,'test-mode');
 });
+
+test('Post 44 holiday source titles are recognized',()=>{
+ assert.equal(classifyAudience({title:'New Years Eve-John & Viva Lost Wages'}),'public');
+ assert.equal(cleanTitle({title:'New Years Eve-John & Viva Lost Wages'}),'New Year’s Eve – Viva Lost Wages');
+ assert.equal(classifyAudience({title:'OPEN 11am - LAST CALL 3:30pm'}),'public');
+});
