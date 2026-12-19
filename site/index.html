@@ -22,16 +22,13 @@
 <div class="shell">
   <aside class="sidebar">
     <nav aria-label="Main navigation" id="nav">
-      <button data-page="home"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-home"></use></svg><span>This Week</span></button>
-      <button data-page="events"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-events"></use></svg><span>Events</span></button>
-      <button data-page="calendar"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-teamup"></use></svg><span>Teamup</span></button>
-      <button data-page="email"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-email"></use></svg><span>Member Email</span></button>
+      <button data-page="home"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-home"></use></svg><span>Today</span></button>
+      <button data-page="events"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-events"></use></svg><span>Calendar</span></button>
+      <button data-page="email"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-email"></use></svg><span>Email</span></button>
       <button data-page="social"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-social"></use></svg><span>Facebook</span></button>
-      <button data-page="graphics"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-graphics"></use></svg><span>Graphics</span></button>
-      <button data-page="signage"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-signage"></use></svg><span>Signage</span></button>
     </nav>
     <div class="side-bottom">
-      <button data-page="setup"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-setup"></use></svg><span>Post Setup</span></button>
+      <button data-page="officer"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-setup"></use></svg><span>Officer tools</span></button>
       <label for="post-select" class="switch-label" hidden>Switch Post</label>
       <select id="post-select" hidden></select>
     </div>
@@ -40,9 +37,9 @@
 </div>
 <footer class="foot">
   <p class="foot-post"><strong>American Legion Sipe-Peterson Post 44</strong> · 7145 E. 2nd Street, Scottsdale, AZ 85251 · <em>Best Damn Post in the West</em></p>
-  <p class="credit">Powered by <a href="https://thesensibleplan.com" target="_blank" rel="noopener">The Sensible Plan</a> · Trial version: nothing is sent or posted automatically.</p>
+  <p class="credit">Powered by <a href="https://thesensibleplan.com" target="_blank" rel="noopener">The Sensible Plan</a></p>
 </footer>
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="toast" role="status" aria-live="polite"><span id="toast-text"></span><span id="toast-actions"></span></div>
 <div id="slideshow" hidden></div>
 <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp" hidden>
 <input type="file" id="restore-input" accept="application/json,.json" hidden>

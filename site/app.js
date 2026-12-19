@@ -71,7 +71,19 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); try { schedulePush(); } catch {} return true; }
   catch { notice('Browser storage is full. Save a backup and use smaller pictures.'); return false; }
 }
-function notice(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(notice.t); notice.t = setTimeout(() => el.classList.remove('show'), 3500); }
+// Messages stay on screen until the next thing you click (nothing disappears while you're reading).
+let undoFn = null;
+function notice(t, undo) {
+  const el = $('#toast'); $('#toast-text').textContent = t; undoFn = undo || null;
+  $('#toast-actions').innerHTML = `${undo ? '<button class="toast-btn" data-toast="undo">Undo</button>' : ''}<button class="toast-btn" data-toast="ok">OK</button>`;
+  el.classList.add('show');
+}
+function hideNotice() { $('#toast').classList.remove('show'); undoFn = null; }
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-toast]');
+  if (b) { const fn = undoFn; hideNotice(); if (b.dataset.toast === 'undo' && fn) fn(); return; }
+  if (!ev.target.closest('#toast')) hideNotice();
+}, true);
 
 // Repeats: weekly (every n weeks), monthly on the same date, or monthly on the nth weekday (e.g. first Tuesday).
 function nthWeekday(y, m, wd, n) {
@@ -125,9 +137,11 @@ function applyBrand() {
   $('#post-select').hidden = !many; $('.switch-label').hidden = !many;
   $('#post-select').innerHTML = Object.values(db.posts).map((x) => `<option value="${html(x.id)}" ${x.id === p.id ? 'selected' : ''}>${html(x.name)}</option>`).join('');
   document.title = `${TITLES[page] || 'This Week'} · American Legion ${p.name}`;
-  document.querySelectorAll('.sidebar [data-page]').forEach((b) => { b.classList.toggle('active', b.dataset.page === page); if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  const navPage = OFFICER_PAGES.includes(page) ? 'officer' : page;
+  document.querySelectorAll('.sidebar [data-page]').forEach((b) => { b.classList.toggle('active', b.dataset.page === navPage); if (b.dataset.page === navPage) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
-const TITLES = { home: 'This Week', events: 'Events', calendar: 'Teamup', email: 'Member Email', social: 'Facebook', graphics: 'Graphics', signage: 'Signage', setup: 'Post Setup' };
+const TITLES = { home: 'Today', events: 'Calendar', calendar: 'Teamup', email: 'Email', social: 'Facebook', graphics: 'Graphics', signage: 'Screens', setup: 'Post Setup', officer: 'Officer tools' };
+const OFFICER_PAGES = ['officer', 'calendar', 'graphics', 'signage', 'setup'];
 const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-${n}"></use></svg>`;
 function head(eyebrow, title, desc = '', right = '') {
   return `<div class="pagehead"><div><p class="eyebrow">${html(eyebrow)}</p><h1>${html(title)}</h1>${desc ? `<p class="lede">${desc}</p>` : ''}</div>${right}</div>`;
@@ -145,26 +159,55 @@ function render() {
     : page === 'graphics' ? renderGraphics()
     : page === 'signage' ? renderSignage()
     : page === 'setup' ? renderSetup()
+    : page === 'officer' ? renderOfficer()
     : renderHome();
   if (page === 'signage') drawSignagePreviews();
   if (page === 'graphics') drawGraphicsPreviews();
 }
 
 // ---------- home ----------
+const helpWho = (p) => p.helpName || 'Lisa';
+function helpLine(p, what, tail) {
+  const n = String(p.helpPhone || '').replace(/[^\d+]/g, '');
+  return `<section class="card-today trouble"><h2>${ic('cancel')}${html(what || 'Something isn’t working')}</h2>
+    <p class="big">Please text ${html(helpWho(p))}${n ? ` at <a href="sms:${html(n)}">${html(p.helpPhone)}</a>` : ''}. ${html(tail || 'Nothing you’ve done is lost.')}</p></section>`;
+}
+const LABEL = { todo: ['To do', 'todo'], approved: ['Approved', 'approved'], done: ['Done', 'done'], none: ['Nothing needed', 'done'] };
+const tag = (k) => `<span class="state ${LABEL[k][1]}">${LABEL[k][0]}</span>`;
+function fbState(p, d) {
+  if (!socialDraft(p, d).text.trim()) return 'none';
+  if (shared.status === 'ok') { const st = queueFor(`FBDAY-${d}`)?.status || ''; return st === 'Published' ? 'done' : st === 'APPROVED - FACEBOOK' ? 'approved' : 'todo'; }
+  const st = (p.social[d] || {}).status; return st === 'posted' ? 'done' : st === 'scheduled' ? 'approved' : 'todo';
+}
+function emailState(p) {
+  const r = emailReview(p); if (!r) return 'todo';
+  return (p.handoffs || []).some((h) => h.kind === 'email-draft' && h.status === 'handed-off' && Date.parse(h.at) >= Date.parse(r.at)) ? 'done' : 'approved';
+}
 function renderHome() {
-  const p = cur(), today = todayAz(), week = occurrences(p, today, dayAdd(today, 6));
-  const draft = socialDraft(p, today), imp = p.lastImport;
-  return `${head('BEST DAMN POST IN THE WEST', p.newsletterTitle, `${html(fmtLong(today))}. Events come from Teamup; this workspace turns them into the member email, Facebook posts, graphics and screens.`)}
-  ${syncLine(p)}${sharedLine()}${!imp ? `<p class="hint"><button class="linklike" data-page="calendar">Bring in events from Teamup</button></p>` : ''}
-  <div class="cards">
-    <div class="card"><strong>${week.filter(live).length}</strong><span>events in the next 7 days</span></div>
-    <div class="card"><strong>${week.filter((e) => e.cancelled).length}</strong><span>cancelled this week</span></div>
-    <div class="card"><strong>${week.filter((e) => live(e) && e.status === 'tentative').length}</strong><span>still need confirming</span></div>
-  </div>
-  <div class="grid2">
-    <section class="panel"><h2>Coming up</h2>${week.length ? week.slice(0, 8).map((e) => `<div class="mini ${e.cancelled ? 'is-cancelled' : ''}"><small>${html(fmtShort(e.date))}${e.start ? ' · ' + html(t12(e.start)) : ''}</small><strong>${html(e.title)}</strong>${e.cancelled ? '<span class="tag cancel">Cancelled</span>' : e.status === 'tentative' ? '<span class="tag">Needs confirming</span>' : ''}</div>`).join('') : '<p>No events in the next 7 days.</p>'}</section>
-    <section class="panel"><h2>Today's Facebook post</h2>${draft.text ? `<p class="draft">${html(draft.text)}</p><div class="controls">${btn(ic('copy') + 'Copy post', 'copy-today', 'secondary')}${btn('Open Facebook planner', 'goto-social', 'quiet')}</div>` : `<p>Nothing to post today.</p>${btn('Open Facebook planner', 'goto-social', 'secondary')}`}</section>
-  </div>`;
+  const p = cur(), t = todayAz(), tm = dayAdd(t, 1), me = whoAmI();
+  const top = head('BEST DAMN POST IN THE WEST', 'Today at Post 44', `${html(fmtLong(t))}${me ? `. Hello, ${html(me.split(' ')[0])}.` : '.'}`);
+  if (!workspaceKey()) return top + helpLine(p, 'This computer isn’t set up yet', 'Ask for your setup link.');
+  const broken = (p.sync?.status && p.sync.status !== 'connected') || !['ok', 'off'].includes(shared.status);
+  const off = occurrences(p, t, dayAdd(t, 6)).filter((e) => e.cancelled);
+  const fb = fbState(p, tm), em = emailState(p), slides = signEvents(p).length;
+  const allDone = ['approved', 'done', 'none'].includes(fb) && em !== 'todo';
+  return `${top}
+  ${broken ? helpLine(p) : ''}
+  ${allDone && !broken ? `<section class="card-today alldone"><h2>All done for today ✓</h2><p class="big">Thank you. There’s nothing else to do right now.</p></section>` : ''}
+  ${off.length ? `<section class="card-today cancelled"><h2>${ic('cancel')}Cancelled this week</h2>${off.map((e) => `<p class="big"><strong>${html(e.title)}</strong> · ${html(fmtLong(e.date))}</p>`).join('')}</section>` : ''}
+  <section class="card-today"><div class="card-head"><h2>${ic('social')}Tomorrow’s Facebook post</h2>${tag(fb)}</div>
+    ${fb === 'none' ? '<p class="big">Nothing planned for tomorrow, so there’s nothing to post.</p>' : `<div class="post-preview">${html(socialDraft(p, tm).text)}</div>`}
+    ${fb === 'todo' ? (shared.status === 'ok' ? btn('Approve tomorrow’s post', 'today-approve-fb', 'primary wide') : btn(ic('copy') + 'Copy the post', 'today-copy-fb', 'primary wide')) : ''}
+    ${fb === 'approved' ? '<p class="big ok">Approved ✓ It’s waiting to go on Facebook.</p>' : ''}${fb === 'done' ? '<p class="big ok">Posted on Facebook ✓</p>' : ''}
+    ${fb !== 'none' && fb !== 'done' ? btn('Change the words', 'today-edit-fb', 'secondary wide') : ''}</section>
+  <section class="card-today"><div class="card-head"><h2>${ic('email')}This week’s email</h2>${tag(em)}</div>
+    <p class="big">“${html(p.newsletterTitle)}”: ${emailEvents(p).filter(live).length} event(s) this week.</p>
+    ${em === 'todo' ? btn('Looks good', 'today-approve-email', 'primary wide') + btn('See the email first', 'today-see-email', 'secondary wide') : ''}
+    ${em === 'approved' ? `<p class="big ok">Approved ✓</p>${btn('Make the email draft', 'handoff-email', 'primary wide')}` : ''}
+    ${em === 'done' ? '<p class="big ok">The draft is in Constant Contact ✓</p>' : ''}</section>
+  <section class="card-today"><div class="card-head"><h2>${ic('signage')}This week’s screens</h2>${tag(slides ? 'todo' : 'none')}</div>
+    <p class="big">${slides ? `${slides} picture(s) for the TV screens.` : 'No events for the screens this week.'}</p>
+    ${slides ? btn(ic('download') + 'Get the screen pictures', 'today-screens', 'primary wide') : ''}</section>`;
 }
 
 // ---------- events ----------
@@ -442,14 +485,14 @@ function renderSocial() {
   const days = Array.from({ length: 7 }, (_, i) => dayAdd(ws, i));
   const qOn = shared.status === 'ok';
   return `${head('FACEBOOK', 'Facebook Posts', qOn ? 'A post for every day, drafted from your events. Edit the words, then send each day to the Comms Queue for approval. Nothing is posted from this page.' : 'A post for every day, drafted from your events. Edit the words, copy, and post them on Facebook yourself.')}
-  ${qOn ? `<div class="panel"><label class="field">Your name (recorded when you approve)<input id="my-name" maxlength="60" value="${html(whoAmI())}" autocomplete="name"></label></div>` : ''}
+  ${qOn && !whoAmI() ? `<div class="panel"><label class="field">Your name (recorded when you approve)<input id="my-name" maxlength="60" value="" autocomplete="name"></label></div>` : ''}
   <div class="panel weekbar">${btn('← Previous week', 'prev-week', 'secondary')}<strong>Week of ${html(fmtShort(ws))}</strong>${btn('Next week →', 'next-week', 'secondary')}</div>
   ${days.map((d) => { const s = socialDraft(p, d); const img = occurrences(p, d, d).find((e) => channelOn(e, 'social') && e.image && e.imageOk); return `<section class="panel day ${d === todayAz() ? 'today' : ''}">
     <div class="dayhead"><h2>${html(fmtLong(d))}${d === todayAz() ? ' <span class="chip">Today</span>' : ''}</h2>
       <label>Status <select data-social-status="${d}"><option value="draft" ${s.status === 'draft' ? 'selected' : ''}>Draft</option><option value="scheduled" ${s.status === 'scheduled' ? 'selected' : ''}>Scheduled</option><option value="posted" ${s.status === 'posted' ? 'selected' : ''}>Posted</option></select></label></div>
     <textarea data-social-text="${d}" rows="5" aria-label="Facebook post for ${html(fmtLong(d))}" placeholder="No event to promote. Write something, or leave blank.">${html(s.text)}</textarea>
     <div class="controls"><span class="hint">${s.auto ? 'Drafted from your events. Edit freely.' : 'Your edited version.'}${img ? ' Picture available from the event.' : ''}</span><div>${s.auto ? '' : `<button class="quiet" data-social-reset="${d}">Use automatic draft</button>`}<button class="secondary" data-social-copy="${d}">Copy</button></div></div>
-    ${qOn ? (() => { const q = queueFor(`FBDAY-${d}`), st = q?.status || ''; return `<div class="queue-row"><span class="qstatus ${st === 'Published' ? 'done' : st === 'APPROVED - FACEBOOK' ? 'approved' : st ? 'review' : ''}">${html(QUEUE_LABEL[st] || 'Not in the Comms Queue yet')}${st === 'Published' && q.publishedAt ? ` · ${html(q.publishedAt)}` : ''}</span>${st === 'Published' ? '' : `<div><button class="secondary small" data-queue-review="${d}">Send for review</button><button class="primary small" data-queue-approve="${d}">Approve for Facebook</button></div>`}</div>`; })() : ''}
+    ${qOn ? (() => { const q = queueFor(`FBDAY-${d}`), st = q?.status || ''; return `<div class="queue-row"><span class="qstatus ${st === 'Published' ? 'done' : st === 'APPROVED - FACEBOOK' ? 'approved' : st ? 'review' : ''}">${st === 'Published' ? 'Done' : st === 'APPROVED - FACEBOOK' ? 'Approved' : 'To do'}${st === 'Published' && q.publishedAt ? ` · ${html(q.publishedAt)}` : ''}</span>${st === 'Published' ? '' : st === 'APPROVED - FACEBOOK' ? `<button class="secondary" data-queue-review="${d}">Undo approval</button>` : `<button class="primary" data-queue-approve="${d}">Approve</button>`}</div>`; })() : ''}
   </section>`; }).join('')}`;
 }
 
@@ -564,6 +607,19 @@ function gfxSelected(p) { const evs = gfxEvents(p); return evs.find((e) => e.id 
 async function drawGraphicsPreviews() { const p = cur(), e = gfxSelected(p); for (const cv of document.querySelectorAll('canvas[data-gfx]')) await paintGraphic(cv, p, e, cv.dataset.gfx); }
 
 // ---------- setup ----------
+function renderOfficer() {
+  const link = view.setupLink || '';
+  const item = (pg, icon, title, text) => `<button class="tool" data-page="${pg}">${ic(icon)}<span><strong>${title}</strong><br>${text}</span></button>`;
+  return `${head('FOR OFFICERS', 'Officer tools', 'Volunteers don’t need anything on this page.')}
+  ${syncLine(cur())}${sharedLine()}
+  <div class="tools">${item('calendar', 'teamup', 'Teamup', 'Sync, file import, events not in Teamup yet')}${item('graphics', 'graphics', 'Graphics', 'Facebook, Teamup and screen pictures')}${item('signage', 'signage', 'Screens', 'OptiSigns slides and slideshow')}${item('setup', 'setup', 'Post Setup', 'Details, help contact, server, backups')}</div>
+  <section class="panel"><h2>${ic('lock')}Set up a volunteer’s computer or phone</h2>
+    <p>Makes a personal link. When the volunteer opens it once, their device is set up with their name, and they never type a key.</p>
+    ${workspaceKey() ? `<label class="field">Volunteer’s name<input id="setup-name" maxlength="60" value="${html(view.setupName || '')}"></label>
+    <div class="controls"><div>${btn('Make Their Link', 'make-setup-link', 'primary')}</div></div>
+    ${link ? `<label class="field">Their link<input id="setup-link" readonly value="${html(link)}"></label><div class="controls"><div>${btn(ic('copy') + 'Copy Link', 'copy-setup-link', 'secondary')}</div></div>` : ''}
+    <p class="hint">Treat each link like a house key: send it only to that person, by text or email, never on Facebook or in a group chat. If one is lost, change WORKSPACE_KEY in Netlify and send new links.</p>` : '<p class="status warn">Save the workspace key on this computer first (Post Setup).</p>'}</section>`;
+}
 function renderSetup() {
   const p = cur();
   return `${head('SET UP ONCE', 'Post Setup', 'For the officer who looks after the workspace. Everyday volunteers don’t need this page.')}
@@ -578,6 +634,8 @@ function renderSetup() {
     <label class="field">Usual event location<input name="place" value="${html(p.place)}"></label>
     <label class="field">Teamup “Who” for events added here<input name="who" value="${html(p.who)}"></label>
   </div>
+  <div class="grid2"><label class="field">Who volunteers text for help<input name="helpName" maxlength="40" value="${html(p.helpName || 'Lisa')}"></label>
+    <label class="field">Their mobile number<input name="helpPhone" type="tel" maxlength="20" value="${html(p.helpPhone || '')}" placeholder="Shown to volunteers when something isn't working"></label></div>
   <label class="field">Brand mark web address for emails (optional)<input name="emailMarkUrl" type="url" value="${html(p.emailMarkUrl || '')}" placeholder="https://"></label>
   <p class="hint">Emails can only show pictures stored online. Upload the brand mark to Constant Contact’s Library, copy its image link, and paste it here. Until then the email shows “American Legion” in text.</p><button class="primary" type="submit">Save Post Details</button></form>
   <section class="panel"><h2>American Legion brand mark</h2>
@@ -648,7 +706,7 @@ const META_KEY = 'post44-shared-meta'; // kept apart from workspace data and bac
 let meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch { return {}; } })();
 const saveMeta = () => { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch {} };
 let shared = { status: 'off', at: '', message: '' }, queueRows = [];
-const SETTINGS_FIELDS = ['name', 'number', 'location', 'address', 'website', 'facebook', 'who', 'place', 'newsletterTitle', 'emailIntro', 'emailMarkUrl'];
+const SETTINGS_FIELDS = ['name', 'number', 'location', 'address', 'website', 'facebook', 'who', 'place', 'newsletterTitle', 'emailIntro', 'emailMarkUrl', 'helpName', 'helpPhone'];
 function localRecords(p) {
   const out = new Map();
   out.set(`settings:${p.id}`, Object.fromEntries(SETTINGS_FIELDS.map((k) => [k, p[k] ?? ''])));
@@ -713,13 +771,13 @@ const queueFor = (rowId) => queueRows.find((q) => q.rowId === rowId);
 const QUEUE_LABEL = { 'Needs review': 'Needs review', 'APPROVED - FACEBOOK': 'Approved, waiting to be posted', Published: 'Published', Skip: 'Skipped', 'Needs re-review - calendar changed': 'Needs another look: the calendar changed' };
 async function queueFacebook(date, status) {
   const p = cur(), s2 = socialDraft(p, date), by = whoAmI();
-  if (!by) { notice('Add your name first (top of this page).'); return; }
+  if (!by) { notice(page === 'social' ? 'Add your name first (top of this page).' : 'Please ask for your setup link first, so your name is recorded.'); return; }
   if (status === 'APPROVED - FACEBOOK' && !s2.text.trim()) { notice('There’s nothing to approve for that day.'); return; }
-  if (status === 'APPROVED - FACEBOOK' && !confirm(`Approve this post for ${fmtLong(date)}? It goes in the Comms Queue as approved; nothing is posted from here.`)) return;
   const evs = occurrences(p, date, date).filter((e) => channelOn(e, 'social') && live(e));
   const r = await callServer('/api/store', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'queue', by, item: { rowId: `FBDAY-${date}`, type: 'Daily Facebook post', date: new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }), title: `${fmtDay(date)} at Post 44`, datetime: evs.map((e) => timeText(e)).filter(Boolean).join('; '), location: evs.map((e) => e.location).filter(Boolean).join('; '), draft: s2.text, status, teamupId: evs.map((e) => e.teamupUid).filter(Boolean).join(' ') } }) });
-  if (r.status === 'ok') { const q = queueFor(`FBDAY-${date}`); if (q) q.status = status; else queueRows.push({ rowId: `FBDAY-${date}`, status }); render(); notice(status === 'APPROVED - FACEBOOK' ? 'Approved in the Comms Queue.' : 'Sent to the Comms Queue for review.'); }
-  else notice(r.message || SHARED_TEXT[r.status] || 'Couldn’t reach the Comms Queue.');
+  if (r.status === 'ok') { const q = queueFor(`FBDAY-${date}`); if (q) q.status = status; else queueRows.push({ rowId: `FBDAY-${date}`, status }); render();
+    if (status === 'APPROVED - FACEBOOK') notice(`Approved. The post for ${fmtLong(date)} is waiting to go on Facebook.`, () => queueFacebook(date, 'Needs review')); else notice('Moved back to “To do”.'); }
+  else notice(`That didn’t work. Please text ${helpWho(p)}. Nothing you’ve done is lost.`);
 }
 
 // ---------- approved hand-offs (to Make via the server) ----------
@@ -739,7 +797,7 @@ async function handoff(kind, item, approval) {
 // ---------- actions ----------
 function download(name, data, type) { const u = URL.createObjectURL(new Blob([data], { type })), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 800); }
 async function copy(text, done) { try { await navigator.clipboard.writeText(text); notice(done); } catch { notice('Copy was blocked by the browser. Select the text and copy it instead.'); } }
-function action(a, el) {
+async function action(a, el) {
   const p = cur();
   switch (a) {
     case 'add-event': page = 'events'; editing = ''; pendingImage = undefined; draft = null; render(); break;
@@ -748,14 +806,23 @@ function action(a, el) {
     case 'event-image': imageTarget = 'event'; $('#image-input').value = ''; $('#image-input').click(); break;
     case 'download-image': { const e = p.events.find((x) => x.id === editing); const src = pendingImage || e?.image; if (src) { const a2 = document.createElement('a'); a2.href = src; a2.download = slug(e?.title || 'event') + (src.startsWith('data:image/png') ? '.png' : '.jpg'); a2.click(); } break; }
     case 'import-teamup': $('#ics-input').value = ''; $('#ics-input').click(); break;
+    case 'today-approve-fb': queueFacebook(dayAdd(todayAz(), 1), 'APPROVED - FACEBOOK'); break;
+    case 'today-copy-fb': { const d = dayAdd(todayAz(), 1); copy(socialDraft(p, d).text, 'Copied. Paste it into Facebook, then come back.'); p.social[d] = { ...(p.social[d] || {}), status: 'scheduled' }; save(); render(); break; }
+    case 'today-edit-fb': { const d = dayAdd(todayAz(), 1); view.socialWeek = weekStart(d); go('social'); setTimeout(() => document.querySelector(`[data-social-text="${d}"]`)?.focus(), 50); break; }
+    case 'today-see-email': go('email'); break;
+    case 'today-approve-email': { const by = whoAmI(); if (!by) { notice('Please ask for your setup link first, so your name is recorded.'); break; } const key = reviewKey(); p.review = { ...(p.review || {}), [key]: { by, at: new Date().toISOString(), hash: hashText(emailHtml(p)) } }; save(); render(); notice('Email approved. Thank you.', () => { delete p.review[key]; save(); render(); }); break; }
+    case 'today-screens': { view.signDays = 7; page = 'signage'; render(); await drawSignagePreviews(); action('download-slides'); break; }
+    case 'make-setup-link': { const n = ($('#setup-name')?.value || '').trim(); if (!n) { notice('Type the volunteer’s name first.'); break; } const enc = btoa(unescape(encodeURIComponent(JSON.stringify({ k: workspaceKey(), n })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); view.setupName = n; view.setupLink = `${location.origin}${location.pathname}#setup=${enc}`; render(); break; }
+    case 'copy-setup-link': copy(view.setupLink, 'Link copied. Send it only to that volunteer.'); break;
+
     case 'sync-teamup': syncTeamup(false); break;
-    case 'handoff-email': { const rv = emailReview(p); if (!rv) { notice('Review the email first.'); break; } if (!confirm('Create a Constant Contact draft from this email? Nothing will be sent or scheduled.')) break; const [f] = emailRange(); handoff('email-draft', { subject: p.newsletterTitle, weekOf: f, name: `${p.newsletterTitle} ${f}`, html: emailHtml(p) }, { by: rv.by, at: rv.at }); break; }
+    case 'handoff-email': { const rv = emailReview(p); if (!rv) { notice('Review the email first.'); break; } const [f] = emailRange(); handoff('email-draft', { subject: p.newsletterTitle, weekOf: f, name: `${p.newsletterTitle} ${f}`, html: emailHtml(p) }, { by: rv.by, at: rv.at }); break; }
     case 'save-key': { const v = ($('#workspace-key')?.value || '').trim(); try { if (v) localStorage.setItem(SERVER_KEY, v); else localStorage.removeItem(SERVER_KEY); } catch {} render(); notice(v ? 'Workspace key saved in this browser.' : 'Workspace key removed from this browser.'); if (v) pullShared(false); break; }
     case 'goto-calendar': go('calendar'); break;
     case 'export-teamup': { const items = p.events.filter((e) => !e.teamupUid && !e.sentToTeamup && channelOn(e, 'calendar') && e.status !== 'cancelled'); const bad = items.filter(calIssue); if (!items.length) { notice('Nothing to send. Everything is in Teamup.'); break; } if (bad.length) { notice('Fix the events listed first.'); break; } if (!confirm(`Download ${items.length} event(s) for Teamup? They’ll be marked as sent so they can’t be sent twice.`)) break; download(`post-${slug(p.number)}-for-teamup-${todayAz()}.csv`, teamupCsv(p, items), 'text/csv;charset=utf-8'); items.forEach((e) => { e.sentToTeamup = todayAz(); }); save(); render(); notice('File downloaded. Import it into Teamup, then bring the Teamup file back in here.'); break; }
     case 'mark-reviewed': { const by = $('#review-by').value.trim(); if (!by || !$('#review-ok').checked) { notice('Add your name and tick the box.'); break; } p.review = { ...(p.review || {}), [reviewKey()]: { by, at: new Date().toISOString(), hash: hashText(emailHtml(p)) } }; save(); render(); notice('Marked as reviewed.'); break; }
     case 'gfx-all': { const e = gfxSelected(p); document.querySelectorAll('canvas[data-gfx]').forEach((cv, i) => setTimeout(() => downloadCanvas(cv, `post-${slug(p.number)}-${e.date}-${slug(e.title)}-${cv.dataset.gfx}.png`), i * 400)); notice('Four graphics downloading.'); break; }
-    case 'copy-email': if (!emailReview(p) && !confirm('This email hasn’t been reviewed yet. Copy it anyway as a draft?')) break; copy(emailHtml(p), 'Email code copied. Paste it into a Constant Contact custom code email.'); break;
+    case 'copy-email': copy(emailHtml(p), 'Email code copied. Paste it into a Constant Contact custom code email.'); break;
     case 'download-email': download(`post-${slug(p.number)}-email-${emailRange()[0]}${emailReview(p) ? '' : '-DRAFT'}.html`, emailHtml(p), 'text/html'); notice('Email file downloaded. Nothing has been sent.'); break;
     case 'copy-today': copy(socialDraft(p, todayAz()).text, 'Post copied. Paste it into Facebook.'); break;
     case 'goto-social': go('social'); break;
@@ -841,11 +908,18 @@ document.addEventListener('submit', (ev) => {
   }
   if (ev.target.id === 'setup-form') {
     const fd = new FormData(ev.target);
-    for (const k of ['name', 'number', 'location', 'address', 'website', 'newsletterTitle', 'facebook', 'who', 'place', 'emailMarkUrl']) p[k] = String(fd.get(k) ?? '').trim() || (['name', 'number', 'newsletterTitle'].includes(k) ? p[k] : '');
+    for (const k of ['name', 'number', 'location', 'address', 'website', 'newsletterTitle', 'facebook', 'who', 'place', 'emailMarkUrl', 'helpName', 'helpPhone']) p[k] = String(fd.get(k) ?? '').trim() || (['name', 'number', 'newsletterTitle'].includes(k) ? p[k] : '');
     save(); render(); notice('Post details saved.');
   }
 });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('#slideshow').hidden) stopSlides(); });
+// A volunteer's setup link (#setup=…) saves their key and name on this device, then disappears from the address bar.
+(() => {
+  const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)$/); if (!m) return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+  try { const d = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))))); if (d.k) localStorage.setItem(SERVER_KEY, d.k); if (d.n) localStorage.setItem('post44-my-name', d.n); setTimeout(() => notice(`This ${/Mobi/.test(navigator.userAgent) ? 'phone' : 'computer'} is set up${d.n ? ` for ${d.n}` : ''}. Welcome!`), 300); }
+  catch { setTimeout(() => notice('That setup link didn’t work. Please ask for a new one.'), 300); }
+})();
 render();
 // Quietly refresh from Teamup on open when a key is saved and the last sync is over 30 minutes old.
 (async () => { if (!workspaceKey()) return; await pullShared(true); const p = cur(), last = Date.parse(p.sync?.at || 0); if (!last || Date.now() - last > 30 * 60e3) await syncTeamup(true); })();

@@ -101,3 +101,11 @@ Preview first: push to a branch or open a pull request in the Post 44 GitHub rep
 - **Settings only, no redeploy needed:** set `APPS_SCRIPT_URL` to `off` to stop shared storage (each browser falls back to its own copy; nothing in the Sheet is deleted); leave `HANDOFF_MODE` unset to keep hand-offs in test mode; remove `WORKSPACE_KEY` to make the server refuse everything.
 - **Script:** in the Sheet, Extensions › Apps Script › Deploy › Manage deployments › Archive stops the connector immediately.
 - **Data:** older saved data upgrades automatically and without loss; older versions ignore the new fields.
+
+## Easy mode for volunteers (Today page)
+
+Volunteers open the site and land on **Today**: tomorrow's Facebook post, this week's email and the screens, each with one big button and a plain status (To do, Approved, Done). Nothing pops up, messages stay until dismissed, and approvals can be undone.
+
+- **Help contact:** Officer tools › Post Setup › "Who volunteers text for help" and "Their mobile number". If something isn't connected, Today says "Please text Lisa" with a tap-to-text number. Technical details only appear in Officer tools.
+- **Setting up a volunteer:** Officer tools › "Set up a volunteer's computer or phone" makes a personal link holding the workspace key and their name. Opening it once sets up that device and removes the link from the address bar. Treat links like house keys; if one leaks, change `WORKSPACE_KEY` and send new links.
+- Teamup, Graphics, Screens, Post Setup and backups are all still there, under **Officer tools**.
