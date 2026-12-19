@@ -1,0 +1,17 @@
+# American Legion Post 44 communications workspace.
+# The static workspace lives in site/; server functions live in netlify/functions/.
+# Functions deploy only through Git (continuous deployment) or the Netlify CLI, not drag-and-drop.
+[build]
+publish = "site"
+
+[functions]
+directory = "netlify/functions"
+node_bundler = "esbuild"
+
+# Workspace pages should never be cached by shared caches, and never framed by other sites.
+[[headers]]
+for = "/*"
+[headers.values]
+X-Frame-Options = "DENY"
+X-Content-Type-Options = "nosniff"
+Referrer-Policy = "no-referrer"

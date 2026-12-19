@@ -1,0 +1,761 @@
+'use strict';
+// American Legion Sipe-Peterson Post 44 communications workspace. Powered by The Sensible Plan.
+// Teamup is the source of event facts. Workspace data (pictures, channels, notes, drafts) stays in this browser
+// under its own key until a shared store is approved. Member-facing outputs carry only Post 44 branding.
+
+const KEY = 'sensible-post-v1';
+const $ = (s) => document.querySelector(s);
+const html = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+// ---------- dates (date-only, no time-zone drift) ----------
+function iso(d) { return d.toISOString().slice(0, 10); }
+function dayAdd(date, n) { const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return iso(d); }
+function monthAdd(date, n) {
+  const [y, m, day] = date.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + n, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  first.setUTCDate(Math.min(day, last));
+  return iso(first);
+}
+function todayAz() {
+  // Arizona does not observe daylight saving time.
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  return p;
+}
+function weekStart(date) { const d = new Date(date + 'T12:00:00Z'); return dayAdd(date, -d.getUTCDay()); }
+const fmtLong = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+const fmtShort = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const fmtDay = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+function t12(t) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t || '')) return '';
+  const h = +t.slice(0, 2);
+  return ((h % 12) || 12) + ':' + t.slice(3) + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+function timeText(e) { const s = t12(e.start), en = t12(e.end); return s ? (en ? `${s} – ${en}` : s) : ''; }
+
+// ---------- data ----------
+const CATEGORIES = ['Meal', 'Meeting', 'Entertainment', 'Fundraiser', 'Ceremony', 'Community', 'Other'];
+const BLUE = '#1B3D6D', RED = '#D72131'; // Legion Blue (PMS 654C) and Legion Red (PMS 186C), from the Legion sub-branding guidelines
+const MARK_PATH = 'assets/american-legion-brandmark.png'; // approved brand mark from legion.org/brand (not bundled)
+function newPost(name, number) {
+  return {
+    id: uid(), name, number, location: '', address: '', website: '', facebook: '',
+    who: 'Post Officers', place: `Post ${number}`, newsletterTitle: `This Week at Post ${number}`,
+    events: [], social: {}, emailIntro: '', brandmark: '', review: {}, lastImport: null
+  };
+}
+const starter = newPost('Sipe-Peterson Post 44', '44');
+starter.location = 'Scottsdale, Arizona';
+starter.address = '7145 E. 2nd Street, Scottsdale, AZ 85251';
+starter.website = 'https://azpost44.org';
+starter.id = 'post44';
+let db;
+try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
+if (!db || !db.posts || !Object.keys(db.posts).length) db = { selected: 'post44', posts: { post44: starter } };
+if (!db.posts[db.selected]) db.selected = Object.keys(db.posts)[0];
+// Bring older saved data up to date without losing anything.
+for (const p of Object.values(db.posts)) {
+  if (!p.newsletterTitle || p.newsletterTitle === `Post ${p.number} News`) p.newsletterTitle = `This Week at Post ${p.number}`;
+  if (p.place === 'Post') p.place = `Post ${p.number}`;
+  if (p.id === 'post44') { p.address ||= '7145 E. 2nd Street, Scottsdale, AZ 85251'; p.website ||= 'https://azpost44.org'; }
+  p.address ??= ''; p.review ??= {}; p.brandmark ??= ''; p.lastImport ??= null; p.social ??= {};
+  for (const e of p.events) { e.cancelledDates ??= []; }
+}
+
+let page = 'home', editing = null, imageTarget = null;
+const view = { calFrom: '', calTo: '', emailFrom: '', emailTo: '', socialWeek: '', signDays: 7 };
+
+function cur() { return db.posts[db.selected]; }
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+  catch { notice('Browser storage is full. Save a backup and use smaller pictures.'); return false; }
+}
+function notice(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(notice.t); notice.t = setTimeout(() => el.classList.remove('show'), 3500); }
+
+// Repeats: weekly (every n weeks), monthly on the same date, or monthly on the nth weekday (e.g. first Tuesday).
+function nthWeekday(y, m, wd, n) {
+  if (n > 0) { const first = new Date(Date.UTC(y, m, 1)).getUTCDay(); const d = 1 + ((wd - first + 7) % 7) + (n - 1) * 7; const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); return d <= last ? iso(new Date(Date.UTC(y, m, d))) : null; }
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)); const back = (lastDay.getUTCDay() - wd + 7) % 7; return iso(new Date(Date.UTC(y, m, lastDay.getUTCDate() - back)));
+}
+function occurrences(p, from, to) {
+  const out = [];
+  for (const e of p.events) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date || '')) continue;
+    const push = (d) => {
+      if (d < from || d > to || d < e.date || (e.until && d > e.until) || (e.skip || []).includes(d)) return;
+      out.push({ ...e, date: d, occ: d, generated: d !== e.date, cancelled: e.status === 'cancelled' || (e.cancelledDates || []).includes(d) });
+    };
+    if (!e.repeat) { push(e.date); continue; }
+    const [y0, m0] = e.date.split('-').map(Number);
+    for (let i = 0; i < 600; i++) {
+      let d;
+      if (e.repeat === 'weekly') d = dayAdd(e.date, 7 * (e.interval || 1) * i);
+      else if (e.repeat === 'monthly-nth') d = nthWeekday(y0, m0 - 1 + i, e.weekday, e.nth);
+      else d = monthAdd(e.date, i);
+      if (!d) continue;
+      if (d > to || (e.until && d > e.until)) break;
+      push(d);
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || (a.start || '99').localeCompare(b.start || '99') || a.title.localeCompare(b.title));
+}
+const live = (e) => !e.cancelled;
+function repeatText(e) {
+  if (!e.repeat) return '';
+  if (e.repeat === 'weekly') return (e.interval > 1 ? `every ${e.interval} weeks` : 'every week');
+  if (e.repeat === 'monthly-nth') return `${['', 'first', 'second', 'third', 'fourth', 'fifth'][e.nth] || 'last'} ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][e.weekday]} of the month`;
+  return 'every month';
+}
+const channelOn = (e, c) => !e.channels || e.channels[c] !== false;
+
+// ---------- shell ----------
+let markReady = false;
+function applyBrand() {
+  const p = cur(), img = $('#brandmark'), fb = $('#brandmark-fallback'), src = p.brandmark || MARK_PATH;
+  if (img.dataset.src !== src) {
+    img.dataset.src = src;
+    img.onload = () => { img.hidden = false; fb.hidden = true; markReady = true; };
+    img.onerror = () => { img.hidden = true; fb.hidden = false; markReady = false; };
+    img.src = src;
+  }
+  const m = String(p.name).match(/^(.*?)\s*(Post\s*\d+)$/i);
+  $('.lockup-label').innerHTML = m && m[1] ? `<span>${html(m[1])}</span><span>${html(m[2])}</span>` : `<span>${html(p.name)}</span>`;
+  const many = Object.keys(db.posts).length > 1;
+  $('#post-select').hidden = !many; $('.switch-label').hidden = !many;
+  $('#post-select').innerHTML = Object.values(db.posts).map((x) => `<option value="${html(x.id)}" ${x.id === p.id ? 'selected' : ''}>${html(x.name)}</option>`).join('');
+  document.title = `${TITLES[page] || 'This Week'} · American Legion ${p.name}`;
+  document.querySelectorAll('.sidebar [data-page]').forEach((b) => { b.classList.toggle('active', b.dataset.page === page); if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+}
+const TITLES = { home: 'This Week', events: 'Events', calendar: 'Teamup', email: 'Member Email', social: 'Facebook', graphics: 'Graphics', signage: 'Signage', setup: 'Post Setup' };
+const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-${n}"></use></svg>`;
+function head(eyebrow, title, desc = '', right = '') {
+  return `<div class="pagehead"><div><p class="eyebrow">${html(eyebrow)}</p><h1>${html(title)}</h1>${desc ? `<p class="lede">${desc}</p>` : ''}</div>${right}</div>`;
+}
+const btn = (label, action, cls = 'primary', extra = '') => `<button type="button" class="${cls}" data-action="${action}" ${extra}>${label}</button>`;
+function go(p) { page = p; editing = null; draft = null; pendingImage = undefined; render(); $('#main').focus({ preventScroll: true }); window.scrollTo?.(0, 0); }
+
+function render() {
+  applyBrand();
+  const m = $('#main');
+  m.innerHTML = page === 'events' ? renderEvents()
+    : page === 'calendar' ? renderCalendar()
+    : page === 'email' ? renderEmail()
+    : page === 'social' ? renderSocial()
+    : page === 'graphics' ? renderGraphics()
+    : page === 'signage' ? renderSignage()
+    : page === 'setup' ? renderSetup()
+    : renderHome();
+  if (page === 'signage') drawSignagePreviews();
+  if (page === 'graphics') drawGraphicsPreviews();
+}
+
+// ---------- home ----------
+function renderHome() {
+  const p = cur(), today = todayAz(), week = occurrences(p, today, dayAdd(today, 6));
+  const draft = socialDraft(p, today), imp = p.lastImport;
+  return `${head('BEST DAMN POST IN THE WEST', p.newsletterTitle, `${html(fmtLong(today))}. Events come from Teamup; this workspace turns them into the member email, Facebook posts, graphics and screens.`)}
+  ${syncLine(p)}${!imp ? `<p class="hint"><button class="linklike" data-page="calendar">Bring in events from Teamup</button></p>` : ''}
+  <div class="cards">
+    <div class="card"><strong>${week.filter(live).length}</strong><span>events in the next 7 days</span></div>
+    <div class="card"><strong>${week.filter((e) => e.cancelled).length}</strong><span>cancelled this week</span></div>
+    <div class="card"><strong>${week.filter((e) => live(e) && e.status === 'tentative').length}</strong><span>still need confirming</span></div>
+  </div>
+  <div class="grid2">
+    <section class="panel"><h2>Coming up</h2>${week.length ? week.slice(0, 8).map((e) => `<div class="mini ${e.cancelled ? 'is-cancelled' : ''}"><small>${html(fmtShort(e.date))}${e.start ? ' · ' + html(t12(e.start)) : ''}</small><strong>${html(e.title)}</strong>${e.cancelled ? '<span class="tag cancel">Cancelled</span>' : e.status === 'tentative' ? '<span class="tag">Needs confirming</span>' : ''}</div>`).join('') : '<p>No events in the next 7 days.</p>'}</section>
+    <section class="panel"><h2>Today's Facebook post</h2>${draft.text ? `<p class="draft">${html(draft.text)}</p><div class="controls">${btn(ic('copy') + 'Copy post', 'copy-today', 'secondary')}${btn('Open Facebook planner', 'goto-social', 'quiet')}</div>` : `<p>Nothing to post today.</p>${btn('Open Facebook planner', 'goto-social', 'secondary')}`}</section>
+  </div>`;
+}
+
+// ---------- events ----------
+function renderEvents() {
+  if (editing !== null) return renderEditor();
+  const p = cur();
+  const list = [...p.events].sort((a, b) => a.date.localeCompare(b.date));
+  return `${head('SCHEDULE', 'Events', 'Events come from Teamup. Here you choose where each one appears, add a picture, mark cancellations and keep internal notes.', btn(ic('plus') + 'Add Event', 'add-event', 'secondary'))}
+  <div class="panel">${list.length ? list.map((e) => `<div class="eventrow ${e.status === 'cancelled' ? 'is-cancelled' : ''}">
+    ${e.image && e.imageOk ? `<img class="thumb" src="${html(e.image)}" alt="">` : '<div class="thumb empty" aria-hidden="true"></div>'}
+    <div class="event-main"><small>${html(fmtShort(e.date))}${e.start ? ' · ' + html(timeText(e)) : ''}${e.repeat ? ' · ' + repeatText(e) : ''}</small><strong>${html(e.title)}</strong>
+      <div class="chips">${e.teamupUid ? `<span class="chip src">${ic('lock')}From Teamup</span>` : e.sentToTeamup ? '<span class="chip">Sent to Teamup, waiting for import</span>' : '<span class="chip warn">Not in Teamup yet</span>'}${e.missingFromTeamup ? '<span class="tag cancel">Not in latest Teamup file</span>' : ''}${e.status === 'cancelled' ? '<span class="tag cancel">Cancelled</span>' : ''}${(e.cancelledDates || []).length ? `<span class="tag cancel">${e.cancelledDates.length} date(s) cancelled</span>` : ''}${e.status === 'tentative' ? '<span class="tag">Needs confirming</span>' : ''}${['email', 'social', 'signage'].filter((c) => channelOn(e, c)).map((c) => `<span class="chip">${CHANNEL[c]}</span>`).join('')}${e.notes ? '<span class="chip internal">Internal notes</span>' : ''}</div></div>
+    <button class="secondary small" data-edit="${html(e.id)}">${ic('events')}Open</button></div>`).join('') : `<p>No events yet. Bring them in from Teamup first.</p>${btn(ic('teamup') + 'Go to Teamup import', 'goto-calendar')}`}</div>`;
+}
+const CHANNEL = { calendar: 'Teamup', email: 'Email', social: 'Facebook', signage: 'Signage' };
+function renderEditor() {
+  const p = cur();
+  const e = draft || p.events.find((x) => x.id === editing) || { date: todayAz(), title: '', start: '', end: '', location: '', details: '', category: 'Other', status: 'confirmed', repeat: '', channels: {}, notes: '', image: '', imageOk: false, cancelledDates: [] };
+  const fromTeamup = !!e.teamupUid, lock = fromTeamup ? 'readonly' : '', lockSel = fromTeamup ? 'disabled' : '';
+  const upcoming = e.repeat ? occurrences({ events: [{ ...e, status: 'confirmed', cancelledDates: [] }] }, todayAz(), dayAdd(todayAz(), 70)).slice(0, 10).map((o) => o.date) : [];
+  const repeatOpts = [['', 'Does not repeat'], ['weekly', 'Every week'], ['monthly', 'Every month (same date)']].concat(e.repeat === 'monthly-nth' ? [['monthly-nth', repeatText(e)]] : []);
+  return `${head('EVENT', editing ? e.title || 'Event' : 'Add Event', fromTeamup ? 'Date, time, place and description come from Teamup. Change those in Teamup, then import again.' : 'Events normally come from Teamup. Add one here only if it is not in Teamup yet.')}
+  <form id="event-form" class="panel">
+    ${fromTeamup ? `<p class="status ok">${ic('lock')} From Teamup. Locked fields are kept in step with Teamup on every import.</p>` : ''}
+    <div class="grid2">
+      <label class="field">Event name<input name="title" required maxlength="90" value="${html(e.title)}" ${lock}></label>
+      <label class="field">Type of event<select name="category">${CATEGORIES.map((c) => `<option ${e.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      <label class="field">Date<input type="date" name="date" required value="${html(e.date)}" ${lock}></label>
+      <label class="field">Repeats<select name="repeat" ${lockSel}>${repeatOpts.map(([v, t]) => `<option value="${v}" ${(e.repeat || '') === v ? 'selected' : ''}>${html(t)}</option>`).join('')}</select></label>
+      <label class="field">Start time<input type="time" name="start" value="${html(e.start)}" ${lock}></label>
+      <label class="field">End time (optional)<input type="time" name="end" value="${html(e.end)}" ${lock}></label>
+    </div>
+    <label class="field">Where<input name="location" maxlength="120" value="${html(e.location)}" placeholder="${html(p.place)}" ${lock}></label>
+    <label class="field">What members need to know<textarea name="details" maxlength="1200" rows="3" ${lock}>${html(e.details)}</textarea></label>
+    <label class="field">Status<select name="status"><option value="confirmed" ${e.status === 'confirmed' ? 'selected' : ''}>Confirmed</option><option value="tentative" ${e.status === 'tentative' ? 'selected' : ''}>Needs confirming</option><option value="cancelled" ${e.status === 'cancelled' ? 'selected' : ''}>Cancelled${e.repeat ? ' (every date)' : ''}</option></select></label>
+    ${upcoming.length ? `<fieldset class="cancel-dates"><legend>${ic('cancel')}Cancel a single date</legend><p class="hint">Tick a date to show it as cancelled in the email, on Facebook and on the screens. Also remove it in Teamup.</p>${upcoming.map((d) => `<label><input type="checkbox" name="cx-${d}" ${(e.cancelledDates || []).includes(d) ? 'checked' : ''}> ${html(fmtShort(d))}</label>`).join('')}</fieldset>` : ''}
+    <fieldset class="channels"><legend>Where should this event appear?</legend>
+      ${['calendar', 'email', 'social', 'signage'].map((c) => `<label><input type="checkbox" name="ch-${c}" ${channelOn(e, c) ? 'checked' : ''} ${c === 'calendar' && fromTeamup ? 'disabled checked' : ''}> ${CHANNEL_LONG[c]}${c === 'calendar' && fromTeamup ? ' (already there)' : ''}</label>`).join('')}
+    </fieldset>
+    <div class="imagebox"><div>${e.image ? `<img src="${html(e.image)}" alt="Event picture">` : '<p class="hint">No picture yet. A picture is used on the graphics and screens.</p>'}</div>
+      <div>${btn(ic('upload') + (e.image ? 'Change picture' : 'Add a picture'), 'event-image', 'secondary')}${e.image ? `<label class="check"><input type="checkbox" name="imageOk" ${e.imageOk ? 'checked' : ''}> Post 44 has permission to use this picture</label>` : ''}</div></div>
+    <fieldset class="internal"><legend>Internal notes <span class="badge">Never shown to members</span></legend>
+      <textarea name="notes" rows="3" maxlength="1200" placeholder="For Post officers only">${html(e.notes)}</textarea></fieldset>
+    <div class="controls">${btn('Cancel', 'cancel-edit', 'secondary')}<div>${editing && !fromTeamup ? btn('Delete Event', 'delete-event', 'danger') : ''} <button class="primary" type="submit">Save</button></div></div>
+  </form>`;
+}
+const CHANNEL_LONG = { calendar: 'Teamup calendar', email: 'Member email', social: 'Facebook posts', signage: 'Digital signage' };
+let pendingImage = undefined; // picture chosen while editing, saved with the event
+let draft = null; // unsaved form values kept while a picture is being chosen
+
+// ---------- Teamup ----------
+function rangeFields(prefix, from, to) {
+  return `<div class="grid2 range"><label class="field">From<input type="date" id="${prefix}-from" value="${html(from)}"></label><label class="field">To<input type="date" id="${prefix}-to" value="${html(to)}"></label></div>`;
+}
+function calRange() { const t = todayAz(); return [view.calFrom || t, view.calTo || dayAdd(t, 27)]; }
+function calIssue(e) {
+  if (e.status === 'tentative') return 'confirm the details first';
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.start || '')) return 'add a start time';
+  if (e.end && e.end <= e.start) return 'end time must be after start time';
+  return '';
+}
+const mdY = (d) => d.slice(5, 7) + '/' + d.slice(8, 10) + '/' + d.slice(0, 4);
+const csvCell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+function teamupCsv(p, events) {
+  // Columns from Teamup's import help: Subject, Start Date, Start Time, End Date, End Time, All Day Event, Location, Who, Description.
+  const head = ['Subject', 'Start Date', 'Start Time', 'End Date', 'End Time', 'All Day Event', 'Location', 'Who', 'Description'];
+  const rows = events.map((e) => [e.title, mdY(e.date), e.start, mdY(e.date), e.end || '', 'False', e.location || p.place, p.who, e.details || '']);
+  return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+// ---------- server connection (Netlify Functions). Keys live on the server; the browser holds only the workspace key. ----------
+const SERVER_KEY = 'post44-workspace-key'; // kept apart from workspace data, never included in backups
+function workspaceKey() { try { return localStorage.getItem(SERVER_KEY) || ''; } catch { return ''; } }
+const fmtWhen = (t) => new Date(t).toLocaleString('en-US', { timeZone: 'America/Phoenix', dateStyle: 'medium', timeStyle: 'short' });
+const SYNC_TEXT = {
+  connected: 'Connected to Teamup', 'not-configured': 'Not connected: the server isn’t set up yet', unauthorised: 'Not connected: the workspace key is missing or wrong',
+  unavailable: 'Not connected: no server here (use a Teamup file instead)', unreachable: 'Teamup didn’t respond', error: 'Sync failed', 'teamup-error': 'Teamup returned an error', misconfigured: 'Server setting needs fixing'
+};
+async function callServer(path, opts = {}) {
+  try {
+    const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), 'x-workspace-key': workspaceKey() } });
+    let body = null; try { body = await res.json(); } catch {}
+    if (res.status === 404 && !body) return { status: 'unavailable', http: 404 };
+    return { http: res.status, ...(body || { status: 'error' }) };
+  } catch { return { status: 'unavailable' }; }
+}
+let syncing = false;
+async function syncTeamup(quiet) {
+  if (syncing) return; syncing = true;
+  const p = cur(), r = await callServer('/api/teamup-sync');
+  syncing = false;
+  if (r.status === 'ok' && typeof r.ics === 'string') {
+    const rep2 = importTeamup(p, r.ics); rep2.source = 'sync';
+    p.sync = { status: 'connected', at: r.fetchedAt || new Date().toISOString(), message: '' };
+    save(); render(); if (!quiet) notice(`Synced with Teamup: ${rep2.added} new, ${rep2.updated} updated${rep2.missing ? `, ${rep2.missing} no longer in Teamup` : ''}.`);
+  } else {
+    p.sync = { ...(p.sync || {}), status: r.status in SYNC_TEXT ? r.status : 'error', checkedAt: new Date().toISOString(), message: r.message || '' };
+    save(); render(); if (!quiet) notice(SYNC_TEXT[p.sync.status] + '.');
+  }
+}
+function syncLine(p) {
+  const s = p.sync || {}, imp = p.lastImport, ok = s.status === 'connected';
+  const last = s.at ? `Last synced ${html(fmtWhen(s.at))}` : imp ? `Last updated from a ${imp.source === 'sync' ? 'sync' : 'Teamup file'} ${html(fmtWhen(imp.at))}` : 'No Teamup events yet';
+  return `<p class="status ${ok ? 'ok' : 'warn'}" id="sync-status">${ic('teamup')} <span><strong>${html(SYNC_TEXT[s.status] || 'Not synced yet')}</strong> · ${last}</span></p>`;
+}
+
+// ---------- Teamup .ics import (Teamup stays the source; re-imports update, never duplicate) ----------
+function icsUnescape(v) { return String(v || '').replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1').trim(); }
+function icsDate(value, params) {
+  // Returns { date: 'YYYY-MM-DD', time: 'HH:MM' | '' } in Arizona time.
+  const m = String(value).match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/);
+  if (!m) return null;
+  if (!m[4] || /VALUE=DATE(?!-)/i.test(params)) return { date: `${m[1]}-${m[2]}-${m[3]}`, time: '' };
+  if (m[7]) { // UTC: Arizona is UTC-7 all year (no daylight saving time)
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - 7 * 3600e3);
+    return { date: iso(d), time: d.toISOString().slice(11, 16) };
+  }
+  return { date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}` };
+}
+const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+function icsRule(rule, start) {
+  const r = Object.fromEntries(String(rule).split(';').map((x) => x.split('=')));
+  const out = {}; let ok = true;
+  if (r.UNTIL) out.until = (icsDate(r.UNTIL, '') || {}).date;
+  if (r.FREQ === 'WEEKLY') {
+    out.repeat = 'weekly'; out.interval = +(r.INTERVAL || 1);
+    if (r.BYDAY && (r.BYDAY.includes(',') || DAYS.indexOf(r.BYDAY) !== new Date(start + 'T12:00:00Z').getUTCDay())) ok = false;
+  } else if (r.FREQ === 'MONTHLY' && !r.INTERVAL || r.FREQ === 'MONTHLY' && r.INTERVAL === '1') {
+    const bd = r.BYDAY && r.BYDAY.match(/^(-?\d)?([A-Z]{2})$/);
+    if (bd) { out.repeat = 'monthly-nth'; out.weekday = DAYS.indexOf(bd[2]); out.nth = +(bd[1] || r.BYSETPOS || 0); if (!out.nth) ok = false; }
+    else if (!r.BYDAY) out.repeat = 'monthly'; else ok = false;
+  } else ok = false;
+  if (r.COUNT && ok) {
+    const n = +r.COUNT; const occ = occurrences({ events: [{ id: 'x', title: 'x', date: start, ...out }] }, start, dayAdd(start, 3700)).map((o) => o.date);
+    out.until = occ[Math.min(n, occ.length) - 1];
+  }
+  return ok ? out : null;
+}
+function parseIcs(text) {
+  const lines = String(text).replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
+  const events = []; let cur = null;
+  for (const line of lines) {
+    if (line === 'BEGIN:VEVENT') { cur = { exdates: [] }; continue; }
+    if (line === 'END:VEVENT') { if (cur) events.push(cur); cur = null; continue; }
+    if (!cur) continue;
+    const i = line.indexOf(':'); if (i < 0) continue;
+    const [name, ...params] = line.slice(0, i).split(';'); const value = line.slice(i + 1); const ps = params.join(';');
+    switch (name.toUpperCase()) {
+      case 'UID': cur.uid = value.trim(); break;
+      case 'SUMMARY': cur.title = icsUnescape(value); break;
+      case 'DESCRIPTION': cur.details = icsUnescape(value); break;
+      case 'LOCATION': cur.location = icsUnescape(value); break;
+      case 'STATUS': cur.cancelled = /CANCELLED/i.test(value); break;
+      case 'DTSTART': cur.start = icsDate(value.trim(), ps); break;
+      case 'DTEND': cur.end = icsDate(value.trim(), ps); break;
+      case 'RRULE': cur.rrule = value.trim(); break;
+      case 'EXDATE': for (const v of value.split(',')) { const d = icsDate(v.trim(), ps); if (d) cur.exdates.push(d.date); } break;
+      case 'RECURRENCE-ID': cur.recurrenceId = icsDate(value.trim(), ps); break;
+    }
+  }
+  return events.filter((e) => e.uid && e.title && e.start);
+}
+function importTeamup(p, text) {
+  const raw = parseIcs(text);
+  const report = { at: new Date().toISOString(), count: 0, added: 0, updated: 0, linked: 0, missing: 0, unsupported: 0 };
+  const masters = raw.filter((e) => !e.recurrenceId), overrides = raw.filter((e) => e.recurrenceId);
+  const seen = new Set(); let minDate = '9999', maxDate = '0000';
+  const toFields = (ie) => {
+    const f = { title: ie.title, date: ie.start.date, start: ie.start.time, end: ie.end && ie.end.date === ie.start.date ? ie.end.time : '', location: ie.location || '', details: ie.details || '', repeat: '', interval: 1, nth: 0, weekday: 0, until: '', skip: [...new Set(ie.exdates)] };
+    if (ie.rrule) { const r = icsRule(ie.rrule, f.date); if (r) Object.assign(f, r); else report.unsupported++; }
+    return f;
+  };
+  const upsert = (key, f, cancelled) => {
+    seen.add(key); report.count++;
+    if (f.date < minDate) minDate = f.date; if (f.date > maxDate) maxDate = f.date;
+    let ex = p.events.find((e) => e.teamupUid === key);
+    if (!ex) { ex = p.events.find((e) => !e.teamupUid && e.date === f.date && e.title.trim().toLowerCase() === f.title.trim().toLowerCase()); if (ex) report.linked++; }
+    if (ex) {
+      const changed = ['title', 'date', 'start', 'end', 'location', 'details', 'repeat', 'until'].some((k) => (ex[k] || '') !== (f[k] || ''));
+      Object.assign(ex, f, { teamupUid: key, missingFromTeamup: false, sentToTeamup: '' });
+      if (cancelled) ex.status = 'cancelled'; else if (ex.status === 'cancelled' && !ex.cancelledHere) ex.status = 'confirmed';
+      if (changed) report.updated++;
+    } else {
+      p.events.push({ id: 'tu' + hashText(key).replace('-', 'n'), ...f, teamupUid: key, category: 'Other', status: cancelled ? 'cancelled' : 'confirmed', channels: { calendar: true, email: true, social: true, signage: true }, notes: '', image: '', imageOk: false, cancelledDates: [] });
+      report.added++;
+    }
+  };
+  for (const ie of masters) upsert(ie.uid, toFields(ie), ie.cancelled);
+  for (const ov of overrides) {
+    // A single changed date of a repeating event: hide that date on the series, add it as its own event.
+    const m = p.events.find((e) => e.teamupUid === ov.uid); if (m) m.skip = [...new Set([...(m.skip || []), ov.recurrenceId.date])];
+    const f = toFields(ov); f.repeat = ''; upsert(`${ov.uid}#${ov.recurrenceId.date}`, f, ov.cancelled);
+  }
+  for (const e of p.events) if (e.teamupUid && !seen.has(e.teamupUid) && e.date >= minDate && e.date <= maxDate) { e.missingFromTeamup = true; report.missing++; }
+  p.lastImport = report;
+  return report;
+}
+function renderCalendar() {
+  const p = cur(), imp = p.lastImport;
+  const pending = p.events.filter((e) => !e.teamupUid && !e.sentToTeamup && channelOn(e, 'calendar') && e.status !== 'cancelled');
+  const sent = p.events.filter((e) => !e.teamupUid && e.sentToTeamup);
+  const bad = pending.filter(calIssue);
+  return `${head('TEAMUP', 'Teamup', 'Teamup is Post 44’s calendar and the source of event information. Bring the latest events in from Teamup before making the email, posts or screens.')}
+  <section class="panel"><h2>${ic('teamup')}Sync with Teamup</h2>
+    ${syncLine(p)}
+    <div class="controls">${btn(ic('download') + 'Sync Now', 'sync-teamup')}</div>
+    <p class="hint">Reads Post 44’s Teamup calendar through the workspace server (read-only: nothing here can change Teamup). Syncing again updates events; it never makes copies.</p>
+    <details class="howto"><summary>Backup method: import a Teamup file</summary>
+      <ol class="steps"><li>In Teamup, an administrator opens <strong>Settings › Export Events</strong>.</li><li>Choose <strong>iCalendar (.ics)</strong>, the Post’s calendars and the dates, then click Export.</li><li>Choose that file here.</li></ol>
+      <div class="controls">${btn(ic('upload') + 'Import Teamup File', 'import-teamup', 'secondary')}</div></details>
+    ${imp ? `<p class="status ok">Last ${imp.source === 'sync' ? 'sync' : 'file import'} ${html(fmtWhen(imp.at))}: ${imp.added} new, ${imp.updated} updated, ${imp.linked} matched to events added here${imp.missing ? `, <strong>${imp.missing} no longer in Teamup</strong> (check them on the Events page)` : ''}${imp.unsupported ? `, ${imp.unsupported} with a repeat pattern this workspace can’t follow (first date only)` : ''}.</p>` : ''}
+  </section>
+  <section class="panel"><h2>${ic('upload')}Events added here that aren’t in Teamup yet</h2>
+    ${pending.length ? `<table class="list"><thead><tr><th>Date</th><th>Event</th><th>Time</th></tr></thead><tbody>${pending.map((e) => `<tr><td>${html(fmtShort(e.date))}</td><td>${html(e.title)}</td><td>${html(timeText(e)) || '<span class="warn">add a start time</span>'}</td></tr>`).join('')}</tbody></table>
+      ${bad.length ? `<ul class="issues">${bad.map((e) => `<li>${html(e.title)}: ${calIssue(e)}</li>`).join('')}</ul>` : ''}
+      <div class="controls">${btn(ic('download') + 'Download File for Teamup', 'export-teamup', 'secondary' + (bad.length ? ' blocked' : ''))}</div>
+      <p class="hint">Import this file into Teamup under Settings › Import Events, then bring the Teamup file back in here. These events are then marked as sent, so they can’t be sent twice.</p>` : '<p>None. Everything is in Teamup.</p>'}
+    ${sent.length ? `<p class="hint">${sent.length} event(s) sent to Teamup and waiting for the next import: ${sent.map((e) => html(e.title)).join(', ')}.</p>` : ''}
+  </section>`;
+}
+
+// ---------- Constant Contact email ----------
+function emailRange() { const t = todayAz(); return [view.emailFrom || t, view.emailTo || dayAdd(view.emailFrom || t, 6)]; }
+function emailEvents(p) { const [f, t] = emailRange(); return occurrences(p, f, t).filter((e) => channelOn(e, 'email')); }
+function emailHtml(p) {
+  const evs = emailEvents(p), [f, t] = emailRange();
+  const groups = [...new Set(evs.map((e) => e.date))];
+  const font = 'Arial,Helvetica,sans-serif';
+  const rows = groups.map((d) => `<tr><td style="padding:20px 28px 6px;font:bold 19px ${font};color:${BLUE};border-top:1px solid #dde3ea">${html(fmtLong(d))}</td></tr>` + evs.filter((e) => e.date === d).map((e) => `<tr><td style="padding:4px 28px 14px;font:17px/1.55 ${font};color:#1d2733">${e.cancelled ? `<strong style="font-size:18px;color:#6b7280;text-decoration:line-through">${html(e.title)}</strong> <strong style="color:${RED}">CANCELLED</strong>` : `<strong style="font-size:18px;color:${BLUE}">${html(e.title)}</strong>${e.status === 'tentative' ? ' <em style="color:#8a6a10">(details to be confirmed)</em>' : ''}${timeText(e) ? `<br><span style="color:${RED};font-weight:bold">${html(timeText(e))}</span>` : ''}${e.location ? ` · ${html(e.location)}` : ''}${e.details ? `<br>${html(e.details)}` : ''}`}</td></tr>`).join('')).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(p.newsletterTitle)}</title></head><body style="margin:0;background:#eef1f4"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:20px 8px"><table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff">
+<tr><td style="padding:22px 28px 16px;border-bottom:4px solid ${RED}">${/^https:\/\//.test(p.emailMarkUrl || '') ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="padding-right:16px;border-right:1px solid ${BLUE}"><img src="${html(p.emailMarkUrl)}" width="170" alt="The American Legion" style="display:block;width:170px;height:auto;border:0"></td><td style="padding-left:16px;font:20px/1.1 ${font};color:${BLUE}">${html(p.name.replace(/\s*(Post\s*\d+)$/i, ''))}<br>${html((p.name.match(/Post\s*\d+$/i) || [''])[0])}</td></tr></table>` : `<div style="font:bold 13px ${font};letter-spacing:2px;color:${BLUE}">AMERICAN LEGION</div><div style="font:22px ${font};color:${BLUE};margin-top:2px">${html(p.name)}</div>`}<div style="font:bold 15px ${font};color:${BLUE};margin-top:8px">The <span style="font:italic bold 18px Georgia,serif;color:${RED}">Heart</span> of Old Town Scottsdale</div></td></tr>
+<tr><td style="padding:26px 28px 8px;background:${BLUE};color:#ffffff;font:bold 30px ${font}">${html(p.newsletterTitle)}<div style="font:16px ${font};color:#dbe4ef;margin:8px 0 18px">${html(fmtLong(f))} – ${html(fmtLong(t))}</div></td></tr>
+${p.emailIntro ? `<tr><td style="padding:22px 28px 6px;font:17px/1.6 ${font};color:#1d2733">${html(p.emailIntro)}</td></tr>` : ''}${rows || `<tr><td style="padding:24px 28px;font:17px ${font}">No events scheduled for these dates.</td></tr>`}
+<tr><td align="center" style="padding:26px 28px;background:${BLUE};color:#ffffff;font:15px/1.6 ${font}"><strong style="font-size:17px">Best Damn Post in the West</strong><br>American Legion ${html(p.name)}${p.address ? `<br>${html(p.address)}` : ''}${p.website ? `<br><a href="${html(p.website)}" style="color:#ffffff">${html(p.website.replace(/^https?:\/\//, ''))}</a>` : ''}</td></tr>
+</table></td></tr></table></body></html>`;
+}
+function reviewKey() { return emailRange().join('_'); }
+function hashText(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); }
+function emailReview(p) { const r = (p.review || {})[reviewKey()]; return r && r.hash === hashText(emailHtml(p)) ? r : null; }
+function renderEmail() {
+  const p = cur(), [f, t] = emailRange(), evs = emailEvents(p), r = emailReview(p);
+  return `${head('CONSTANT CONTACT', 'Member Email', `“${html(p.newsletterTitle)}” built from the events. Paste it into Constant Contact as a Custom Code email. Constant Contact adds the unsubscribe link and the Post address.`)}
+  <div class="panel">${rangeFields('email', f, t)}
+    <label class="field">Opening message (optional)<textarea id="email-intro" rows="3" maxlength="700">${html(p.emailIntro)}</textarea></label>
+    <p><strong>${evs.filter(live).length}</strong> event(s)${evs.some((e) => e.cancelled) ? `, <strong>${evs.filter((e) => e.cancelled).length}</strong> shown as cancelled` : ''}.${evs.some((e) => live(e) && e.status === 'tentative') ? ' <span class="warn">Some are not confirmed yet and will say so.</span>' : ''}</p>
+    <div class="review ${r ? 'done' : ''}"><h2>${ic('events')}Review before sending</h2>${r ? `<p class="status ok">Reviewed by ${html(r.by)} on ${html(new Date(r.at).toLocaleString('en-US', { timeZone: 'America/Phoenix', dateStyle: 'medium', timeStyle: 'short' }))}. Any change to the events or wording clears this.</p>` : `<label class="field">Reviewed by<input id="review-by" maxlength="60" placeholder="Name of the officer checking it"></label><label class="check"><input type="checkbox" id="review-ok"> I have checked the dates, times and wording</label>${btn('Mark as Reviewed', 'mark-reviewed', 'secondary')}`}</div>
+    <div class="controls">${btn(ic('copy') + 'Copy Email Code', 'copy-email', r ? 'primary' : 'secondary')}${btn(ic('download') + 'Download Email File', 'download-email', 'secondary')}</div>
+    <div class="handoff"><h2>${ic('email')}Create the Constant Contact draft</h2>
+      <p class="hint">Sends the reviewed email to Make, which creates a <strong>draft</strong> in Constant Contact. It is never scheduled or sent from here.</p>
+      <div class="controls">${btn(ic('upload') + 'Send as Draft', 'handoff-email', 'secondary', r ? '' : 'disabled')}${r ? '' : '<span class="hint">Review it first.</span>'}</div>
+      ${handoffLog(p, 'email-draft')}</div>
+    <details class="howto"><summary>How to use it in Constant Contact</summary><ol><li>Create an email and choose <strong>Custom Code</strong>.</li><li>Paste the copied code.</li><li>Send yourself a test before scheduling.</li></ol></details>
+  </div>
+  <section class="preview"><h2>Preview</h2><iframe title="Email preview" id="email-frame" srcdoc="${html(emailHtml(p))}"></iframe></section>`;
+}
+
+// ---------- Facebook ----------
+function socialDraft(p, date) {
+  const saved = p.social[date];
+  if (saved && typeof saved.text === 'string') return { text: saved.text, status: saved.status || 'draft', auto: false };
+  const day = occurrences(p, date, date).filter((e) => channelOn(e, 'social'));
+  const evs = day.filter((e) => live(e) && e.status !== 'tentative'), off = day.filter((e) => e.cancelled);
+  const parts = [];
+  if (off.length) parts.push(off.map((e) => `Please note: ${e.title} is cancelled today.`).join('\n'));
+  if (evs.length) parts.push(`Today at American Legion Post 44:\n\n` + evs.map((e) => `${e.title}${e.start ? ' – ' + t12(e.start) : ''}${e.details ? '\n' + e.details : ''}`).join('\n\n'));
+  else if (!off.length) {
+    const next = occurrences(p, dayAdd(date, 1), dayAdd(date, 7)).find((e) => channelOn(e, 'social') && live(e) && e.status !== 'tentative');
+    if (next) parts.push(`Coming up ${fmtDay(next.date)} at American Legion Post 44: ${next.title}${next.start ? ', ' + t12(next.start) : ''}.${next.details ? '\n' + next.details : ''}`);
+  }
+  let text = parts.join('\n\n');
+  if (text) text += `\n\nThe Heart of Old Town Scottsdale · ${p.address || 'Old Town Scottsdale'}${p.website ? '\n' + p.website : ''}`;
+  return { text, status: saved?.status || 'draft', auto: true };
+}
+function renderSocial() {
+  const p = cur(), ws = view.socialWeek || weekStart(todayAz());
+  const days = Array.from({ length: 7 }, (_, i) => dayAdd(ws, i));
+  return `${head('FACEBOOK', 'Facebook Posts', 'A post for every day, drafted from your events. Edit the words, copy, and post them on Facebook or Instagram yourself.')}
+  <div class="panel weekbar">${btn('← Previous week', 'prev-week', 'secondary')}<strong>Week of ${html(fmtShort(ws))}</strong>${btn('Next week →', 'next-week', 'secondary')}</div>
+  ${days.map((d) => { const s = socialDraft(p, d); const img = occurrences(p, d, d).find((e) => channelOn(e, 'social') && e.image && e.imageOk); return `<section class="panel day ${d === todayAz() ? 'today' : ''}">
+    <div class="dayhead"><h2>${html(fmtLong(d))}${d === todayAz() ? ' <span class="chip">Today</span>' : ''}</h2>
+      <label>Status <select data-social-status="${d}"><option value="draft" ${s.status === 'draft' ? 'selected' : ''}>Draft</option><option value="scheduled" ${s.status === 'scheduled' ? 'selected' : ''}>Scheduled</option><option value="posted" ${s.status === 'posted' ? 'selected' : ''}>Posted</option></select></label></div>
+    <textarea data-social-text="${d}" rows="5" aria-label="Facebook post for ${html(fmtLong(d))}" placeholder="No event to promote. Write something, or leave blank.">${html(s.text)}</textarea>
+    <div class="controls"><span class="hint">${s.auto ? 'Drafted from your events. Edit freely.' : 'Your edited version.'}${img ? ' Picture available from the event.' : ''}</span><div>${s.auto ? '' : `<button class="quiet" data-social-reset="${d}">Use automatic draft</button>`}<button class="secondary" data-social-copy="${d}">Copy</button></div></div>
+  </section>`; }).join('')}`;
+}
+
+// ---------- signage ----------
+function signEvents(p) { const t = todayAz(); return occurrences(p, t, dayAdd(t, view.signDays - 1)).filter((e) => channelOn(e, 'signage') && e.status !== 'tentative'); }
+function renderSignage() {
+  const p = cur(), evs = signEvents(p);
+  return `${head('OPTISIGNS', 'Signage', 'One landscape slide (1920 × 1080) per event for the Post’s screens. Download the slides and upload them to OptiSigns, or play them here to check them.')}
+  <div class="panel"><div class="controls"><label class="field inline">Events in the next<select id="sign-days">${[7, 14, 30].map((n) => `<option value="${n}" ${view.signDays === n ? 'selected' : ''}>${n} days</option>`).join('')}</select></label><div>${btn('Play Slideshow', 'play-slides', 'secondary', evs.length ? '' : 'disabled')}${btn(ic('download') + 'Download All Slides', 'download-slides', 'primary', evs.length ? '' : 'disabled')}</div></div>
+  <p class="hint">Confirmed events marked for signage. Cancelled dates get a clear “Cancelled” slide so nobody turns up. Pictures appear only when permission is ticked.</p></div>
+  <div class="slides">${evs.length ? evs.map((e, i) => `<figure class="slide"><canvas width="1920" height="1080" data-slide="${i}" aria-label="Slide: ${html(e.title)}"></canvas><figcaption>${html(fmtShort(e.date))} · ${html(e.title)}${e.cancelled ? ' (cancelled)' : ''} <button class="quiet" data-slide-download="${i}">Download</button></figcaption></figure>`).join('') : '<p class="panel">No confirmed events for signage in this period.</p>'}</div>`;
+}
+const imgCache = new Map();
+function loadImg(src) {
+  if (!src) return Promise.resolve(null);
+  if (imgCache.has(src)) return imgCache.get(src);
+  const pr = new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+  imgCache.set(src, pr); return pr;
+}
+function wrap(c, text, x, y, maxW, lh, maxLines) {
+  const words = String(text).split(/\s+/); let line = '', lines = [];
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (c.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
+  lines.forEach((l, i) => c.fillText(l, x, y + i * lh)); return lines.length;
+}
+const FORMATS = {
+  square: { w: 1080, h: 1080, label: 'Facebook post', note: 'Square, 1080 × 1080' },
+  fbcover: { w: 1920, h: 1005, label: 'Facebook event cover', note: '1920 × 1005 (Facebook’s recommended event cover size)' },
+  teamup: { w: 1200, h: 675, label: 'Teamup event image', note: '1200 × 675 (16:9 web picture; Teamup publishes no fixed size)' },
+  signage: { w: 1920, h: 1080, label: 'OptiSigns screen', note: 'Landscape, 1920 × 1080' }
+};
+const UI_FONT = '"Avenir Next","Futura PT",Futura,"Century Gothic","Segoe UI",Arial,sans-serif';
+async function fontsReady() { try { await Promise.all(['700 40px Roboto', '900 40px Roboto', '40px "Great Vibes"'].map((f) => document.fonts.load(f))); } catch {} }
+async function paintGraphic(canvas, p, e, fmtKey) {
+  const c = canvas.getContext && canvas.getContext('2d'); if (!c || !e) return;
+  const F = FORMATS[fmtKey], W = F.w, H = F.h; canvas.width = W; canvas.height = H;
+  await fontsReady();
+  const s = Math.min(W, H) / 1080; // scale unit
+  const bar = Math.round(150 * s);
+  // header band: white, brand mark lockup (only the approved file) + Post name, tagline on the right
+  c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, bar);
+  c.fillStyle = RED; c.fillRect(0, bar - Math.round(8 * s), W, Math.round(8 * s));
+  const mark = await loadImg(p.brandmark || MARK_PATH);
+  let x = Math.round(48 * s); const midY = (bar - 8 * s) / 2;
+  c.textBaseline = 'middle';
+  if (mark) { const mh = 78 * s, mw = mark.width * (mh / mark.height); c.drawImage(mark, x, midY - mh / 2, mw, mh); x += mw + 28 * s; c.fillStyle = BLUE; c.fillRect(x, midY - 50 * s, Math.max(2, 3 * s), 100 * s); x += 28 * s; }
+  else { c.fillStyle = BLUE; c.font = `700 ${Math.round(26 * s)}px ${UI_FONT}`; c.fillText('AMERICAN LEGION', x, midY - 18 * s); c.font = `${Math.round(30 * s)}px ${UI_FONT}`; c.fillText(p.name, x, midY + 20 * s); x = -1; }
+  if (x > 0) { c.fillStyle = BLUE; c.font = `300 ${Math.round(34 * s)}px ${UI_FONT}`; const m = String(p.name).match(/^(.*?)\s*(Post\s*\d+)$/i); if (m && m[1]) { c.fillText(m[1], x, midY - 19 * s); c.fillText(m[2], x, midY + 21 * s); } else c.fillText(p.name, x, midY); }
+  if (W >= 1200 || fmtKey === 'square') {
+    // "The Heart of Old Town Scottsdale" — bold sans with script "Heart", right-aligned
+    const rx = W - 48 * s; c.textAlign = 'right';
+    c.fillStyle = BLUE; c.font = `700 ${Math.round(30 * s)}px Roboto, Arial, sans-serif`; c.fillText('Old Town Scottsdale', rx, midY + 22 * s);
+    const ofW = c.measureText(' of').width; c.fillText(' of', rx, midY - 18 * s);
+    c.fillStyle = RED; c.font = `${Math.round(50 * s)}px "Great Vibes", cursive`; const hW = c.measureText('Heart').width; c.fillText('Heart', rx - ofW, midY - 20 * s);
+    c.fillStyle = BLUE; c.font = `700 ${Math.round(30 * s)}px Roboto, Arial, sans-serif`; c.fillText('The ', rx - ofW - hW, midY - 18 * s);
+    c.textAlign = 'left';
+  }
+  // body
+  const pic = e.image && e.imageOk ? await loadImg(e.image) : null;
+  const top = bar, bodyH = H - top;
+  c.fillStyle = BLUE; c.fillRect(0, top, W, bodyH);
+  let tx = Math.round(64 * s), tw = W - 2 * tx, ty = top + 70 * s;
+  if (pic) {
+    if (fmtKey === 'square') { const ph = Math.round(bodyH * 0.48); coverImg(c, pic, 0, top, W, ph); ty = top + ph + 54 * s; }
+    else { const pw = Math.round(W * 0.42); coverImg(c, pic, W - pw, top, pw, bodyH); tw = W - pw - 2 * tx; }
+  }
+  c.textBaseline = 'top';
+  c.fillStyle = '#ffffff'; c.globalAlpha = .85; c.font = `600 ${Math.round(30 * s)}px ${UI_FONT}`; c.fillText(fmtLong(e.date).toUpperCase(), tx, ty); c.globalAlpha = 1;
+  ty += 56 * s;
+  const titleSize = Math.round((fmtKey === 'square' && pic ? 78 : 96) * s);
+  c.font = `900 ${titleSize}px Roboto, Arial, sans-serif`;
+  const n = wrap(c, e.title, tx, ty, tw, titleSize * 1.08, pic && fmtKey === 'square' ? 2 : 3);
+  ty += n * titleSize * 1.08 + 22 * s;
+  if (e.cancelled) {
+    c.fillStyle = RED; const bh = 92 * s; c.fillRect(tx, ty, Math.min(tw, 560 * s), bh); c.fillStyle = '#ffffff'; c.font = `900 ${Math.round(58 * s)}px Roboto, Arial, sans-serif`; c.fillText('CANCELLED', tx + 26 * s, ty + 16 * s);
+    return;
+  }
+  c.fillStyle = RED; c.fillRect(tx, ty, 90 * s, 8 * s); ty += 34 * s;
+  c.fillStyle = '#ffffff';
+  if (timeText(e)) { c.font = `700 ${Math.round(48 * s)}px Roboto, Arial, sans-serif`; c.fillText(timeText(e), tx, ty); ty += 70 * s; }
+  if (e.details && ty < H - 100 * s) { c.font = `${Math.round(36 * s)}px ${UI_FONT}`; c.globalAlpha = .92; wrap(c, e.details, tx, ty, tw, 48 * s, Math.max(1, Math.floor((H - 60 * s - ty) / (48 * s)))); c.globalAlpha = 1; }
+}
+function coverImg(c, im, x, y, w, h) { const k = Math.max(w / im.width, h / im.height), iw = im.width * k, ih = im.height * k; c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.drawImage(im, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih); c.restore(); }
+async function paintSlide(canvas, p, e) { return paintGraphic(canvas, p, e, 'signage'); }
+async function drawSignagePreviews() { const p = cur(), evs = signEvents(p); for (const cv of document.querySelectorAll('canvas[data-slide]')) await paintSlide(cv, p, evs[+cv.dataset.slide]); }
+function downloadCanvas(cv, name) { cv.toBlob((b) => { const u = URL.createObjectURL(b), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 800); }, 'image/png'); }
+const slug = (s) => String(s).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 40);
+let slideTimer = null;
+async function playSlides() {
+  const p = cur(), evs = signEvents(p); if (!evs.length) return;
+  const box = $('#slideshow'); box.hidden = false; box.innerHTML = `<canvas width="1920" height="1080"></canvas><button class="secondary close" data-action="stop-slides">Close slideshow (Esc)</button>`;
+  const cv = box.querySelector('canvas'); let i = 0;
+  const show = async () => { await paintSlide(cv, p, evs[i % evs.length]); i++; };
+  await show(); clearInterval(slideTimer); slideTimer = setInterval(show, 8000);
+  box.requestFullscreen?.().catch(() => {});
+}
+function stopSlides() { clearInterval(slideTimer); slideTimer = null; const box = $('#slideshow'); box.hidden = true; box.innerHTML = ''; if (document.fullscreenElement) document.exitFullscreen?.(); }
+function gfxEvents(p) { const t = todayAz(); return occurrences(p, t, dayAdd(t, 45)).filter((e) => e.status !== 'tentative'); }
+function renderGraphics() {
+  const p = cur(), evs = gfxEvents(p);
+  if (!evs.length) return `${head('GRAPHICS', 'Graphics', 'Matching pictures for Facebook, Teamup and the screens, made from one event.')}<p class="panel">No confirmed events in the next 45 days.</p>`;
+  const sel = evs.find((e) => e.id + '|' + e.date === view.gfx) || evs[0]; view.gfx = sel.id + '|' + sel.date;
+  return `${head('GRAPHICS', 'Graphics', 'Matching pictures for Facebook, Teamup and the screens, made from one event. Check each one, then download.')}
+  <div class="panel"><label class="field">Event<select id="gfx-event">${evs.map((e) => `<option value="${html(e.id + '|' + e.date)}" ${e === sel ? 'selected' : ''}>${html(fmtShort(e.date))} · ${html(e.title)}${e.cancelled ? ' (cancelled)' : ''}</option>`).join('')}</select></label>
+  ${!(p.brandmark || markReady) ? `<p class="status warn">${ic('lock')} The approved American Legion brand mark hasn’t been added yet, so graphics show the Post name in text. Check the brand mark under Post Setup.</p>` : ''}
+  ${sel.image && !sel.imageOk ? '<p class="status warn">This event has a picture, but permission isn’t ticked, so it’s left out.</p>' : ''}
+  <div class="controls">${btn(ic('download') + 'Download All Four', 'gfx-all')}</div></div>
+  <div class="gfx-grid">${Object.entries(FORMATS).map(([k, f]) => `<figure class="slide gfx-${k}"><canvas data-gfx="${k}" width="${f.w}" height="${f.h}" aria-label="${html(f.label)} for ${html(sel.title)}"></canvas><figcaption><span><strong>${html(f.label)}</strong><br><small>${html(f.note)}</small></span><button class="secondary small" data-gfx-download="${k}">${ic('download')}Download</button></figcaption></figure>`).join('')}</div>`;
+}
+function gfxSelected(p) { const evs = gfxEvents(p); return evs.find((e) => e.id + '|' + e.date === view.gfx) || evs[0]; }
+async function drawGraphicsPreviews() { const p = cur(), e = gfxSelected(p); for (const cv of document.querySelectorAll('canvas[data-gfx]')) await paintGraphic(cv, p, e, cv.dataset.gfx); }
+
+// ---------- setup ----------
+function renderSetup() {
+  const p = cur();
+  return `${head('SET UP ONCE', 'Post Setup', 'For the officer who looks after the workspace. Everyday volunteers don’t need this page.')}
+  <form id="setup-form" class="panel"><h2>Post details</h2><div class="grid2">
+    <label class="field">Post name<input name="name" required value="${html(p.name)}"></label>
+    <label class="field">Post number<input name="number" required value="${html(p.number)}"></label>
+    <label class="field">City and state<input name="location" value="${html(p.location)}"></label>
+    <label class="field">Street address<input name="address" value="${html(p.address)}"></label>
+    <label class="field">Website<input name="website" type="url" value="${html(p.website)}" placeholder="https://"></label>
+    <label class="field">Facebook page name<input name="facebook" value="${html(p.facebook)}"></label>
+    <label class="field">Weekly email title<input name="newsletterTitle" value="${html(p.newsletterTitle)}"></label>
+    <label class="field">Usual event location<input name="place" value="${html(p.place)}"></label>
+    <label class="field">Teamup “Who” for events added here<input name="who" value="${html(p.who)}"></label>
+  </div>
+  <label class="field">Brand mark web address for emails (optional)<input name="emailMarkUrl" type="url" value="${html(p.emailMarkUrl || '')}" placeholder="https://"></label>
+  <p class="hint">Emails can only show pictures stored online. Upload the brand mark to Constant Contact’s Library, copy its image link, and paste it here. Until then the email shows “American Legion” in text.</p><button class="primary" type="submit">Save Post Details</button></form>
+  <section class="panel"><h2>American Legion brand mark</h2>
+    <div class="imagebox"><div>${p.brandmark || markReady ? `<img src="${html(p.brandmark || MARK_PATH)}" alt="American Legion brand mark">` : '<p class="hint">Not added yet.</p>'}</div><div>
+      <p>${p.brandmark || markReady ? 'The approved primary brand mark is in place. ' : ''}Use only the approved modern brand mark (not the circular emblem), from <a href="https://www.legion.org/about/media-toolkits/brand-marks-guidelines" target="_blank" rel="noopener">legion.org</a>. It is used unchanged, beside the Post name, as the Legion’s sub-branding guidelines show.</p>
+      ${btn(ic('upload') + (p.brandmark || markReady ? 'Replace brand mark' : 'Add the approved brand mark'), 'post-brandmark', 'secondary')}</div></div>
+    <p class="hint">Posts may use the Legion brand mark on post notices, publications and posters. Other uses need approval from Legion National Headquarters.</p></section>
+  <section class="panel"><h2>Server connection</h2>
+    <p>Teamup sync and hand-offs go through Post 44’s own server. Passwords and keys for Teamup, Make and OptiSigns are stored there, never in this page.</p>
+    ${syncLine(p)}
+    <label class="field">Workspace key<input id="workspace-key" type="password" autocomplete="off" value="" placeholder="${workspaceKey() ? 'Saved in this browser' : 'From the officer who set up the server'}"></label>
+    <div class="controls"><div>${btn('Save Key', 'save-key', 'secondary')}${btn(ic('teamup') + 'Test Teamup Sync', 'sync-teamup', 'secondary')}</div></div>
+    <p class="hint">The key is saved in this browser only and is not included in backups.</p></section>
+  <section class="panel"><h2>Where this information is kept</h2>
+    <p><strong>Event facts live in Teamup</strong>, which the Post already shares. Everything added in this workspace (pictures, where events appear, cancellations marked here, internal notes, Facebook drafts, email review) is saved <strong>only in this web browser on this computer</strong>.</p>
+    <ul class="plain"><li>Other volunteers can’t see it from their own computers.</li><li>Clearing the browser, or a new computer, loses it.</li><li>Handing over means saving a backup and giving the file to the next person.</li></ul>
+    <div class="controls"><div>${btn(ic('download') + 'Save a Backup', 'backup', 'secondary')}${btn(ic('upload') + 'Open a Backup', 'restore', 'secondary')}</div></div>
+    <p class="hint">Backups include internal notes, so keep them private. Save one at least weekly until shared storage is set up.</p></section>
+  <section class="panel"><h2>Other Posts</h2><p class="hint">This workspace is set up for Post 44. Another Post can be added for testing; it keeps its own events and drafts.</p>${btn('Set Up Another Post', 'add-post', 'quiet')}</section>`;
+}
+
+// ---------- pictures ----------
+async function readImage(file, maxW, maxH) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 12 * 1024 * 1024) { notice('Choose a JPG, PNG or WebP picture under 12 MB.'); return null; }
+  const src = URL.createObjectURL(file);
+  try {
+    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+    const s = Math.min(1, maxW / im.width, maxH / im.height), cv = document.createElement('canvas');
+    cv.width = Math.round(im.width * s); cv.height = Math.round(im.height * s);
+    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+    return cv.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', .82);
+  } catch { notice('That picture could not be opened.'); return null; } finally { URL.revokeObjectURL(src); }
+}
+$('#image-input').addEventListener('change', async (ev) => {
+  const f = ev.target.files?.[0]; if (!f) return;
+  if (imageTarget === 'brandmark') {
+    if (f.type !== 'image/png') { notice('Use the PNG file from legion.org/brand.'); return; }
+    if (f.size > 2 * 1024 * 1024) { notice('That file is larger than expected for the brand mark (over 2 MB).'); return; }
+    const d = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(null); r.readAsDataURL(f); }); // stored exactly as supplied
+    if (!d) return; cur().brandmark = d; save(); render(); notice('Brand mark added.'); return;
+  }
+  const d = await readImage(f, 1600, 1200); if (!d) return;
+  // keep what's typed in the form, then show the new picture
+  const form = $('#event-form'), p = cur();
+  const base = p.events.find((x) => x.id === editing) || {};
+  draft = { ...base, ...(form ? readEventForm(form) : {}), image: d, imageOk: false };
+  if (base.teamupUid) for (const k of ['title', 'date', 'start', 'end', 'location', 'details', 'repeat']) draft[k] = base[k];
+  if (form) { const shown = [...form.querySelectorAll('[name^="cx-"]')].map((n) => n.name.slice(3)); draft.cancelledDates = [...new Set([...(base.cancelledDates || []).filter((x) => !shown.includes(x)), ...draft.cancelledDates])]; }
+  pendingImage = d; render(); notice('Picture added. Tick the permission box before it is used.');
+});
+function readEventForm(form) {
+  const fd = new FormData(form), v = (k) => String(fd.get(k) || '').trim();
+  return {
+    title: v('title'), category: v('category') || 'Other', date: v('date'), repeat: ['weekly', 'monthly', 'monthly-nth'].includes(v('repeat')) ? v('repeat') : '',
+    start: v('start'), end: v('end'), location: v('location'), details: v('details'), status: ['tentative', 'cancelled'].includes(v('status')) ? v('status') : 'confirmed',
+    channels: Object.fromEntries(['calendar', 'email', 'social', 'signage'].map((c) => [c, fd.has('ch-' + c)])), notes: v('notes'), imageOk: fd.has('imageOk'),
+    cancelledDates: [...fd.keys()].filter((k) => k.startsWith('cx-')).map((k) => k.slice(3))
+  };
+}
+
+// ---------- approved hand-offs (to Make via the server) ----------
+const HANDOFF_TEXT = { 'test-mode': 'Test run: nothing was sent', 'handed-off': 'Handed to Make', 'not-approved': 'Refused: not approved', 'not-configured': 'Not connected: server not set up', unauthorised: 'Not connected: workspace key missing or wrong', unavailable: 'Not connected: no server here', 'not-built': 'Not switched on yet', unreachable: 'Make didn’t respond', 'make-error': 'Make returned an error', error: 'Refused' };
+function handoffLog(p, kind) {
+  const rows = (p.handoffs || []).filter((h) => h.kind === kind).slice(-3).reverse();
+  return rows.length ? `<ul class="handoff-log">${rows.map((h) => `<li><strong>${html(HANDOFF_TEXT[h.status] || h.status)}</strong> · ${html(fmtWhen(h.at))} · approved by ${html(h.by)}${h.message ? ` · ${html(h.message)}` : ''}</li>`).join('')}</ul>` : '';
+}
+async function handoff(kind, item, approval) {
+  const p = cur();
+  const r = await callServer('/api/handoff', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, item, approval }) });
+  p.handoffs = [...(p.handoffs || []), { kind, status: r.status, at: new Date().toISOString(), by: approval.by, message: r.status === 'test-mode' ? `would go to ${r.destination}` : (r.status === 'handed-off' ? '' : r.message || '') }].slice(-50);
+  save(); render(); notice((HANDOFF_TEXT[r.status] || 'Refused') + '.');
+  return r;
+}
+
+// ---------- actions ----------
+function download(name, data, type) { const u = URL.createObjectURL(new Blob([data], { type })), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 800); }
+async function copy(text, done) { try { await navigator.clipboard.writeText(text); notice(done); } catch { notice('Copy was blocked by the browser. Select the text and copy it instead.'); } }
+function action(a, el) {
+  const p = cur();
+  switch (a) {
+    case 'add-event': page = 'events'; editing = ''; pendingImage = undefined; draft = null; render(); break;
+    case 'cancel-edit': editing = null; pendingImage = undefined; draft = null; render(); break;
+    case 'delete-event': if (p.events.find((e) => e.id === editing)?.teamupUid) { notice('This event comes from Teamup. Delete it in Teamup.'); break; } if (confirm('Delete this event? A repeating event is deleted for every date.')) { p.events = p.events.filter((e) => e.id !== editing); save(); editing = null; render(); notice('Event deleted.'); } break;
+    case 'event-image': imageTarget = 'event'; $('#image-input').value = ''; $('#image-input').click(); break;
+    case 'download-image': { const e = p.events.find((x) => x.id === editing); const src = pendingImage || e?.image; if (src) { const a2 = document.createElement('a'); a2.href = src; a2.download = slug(e?.title || 'event') + (src.startsWith('data:image/png') ? '.png' : '.jpg'); a2.click(); } break; }
+    case 'import-teamup': $('#ics-input').value = ''; $('#ics-input').click(); break;
+    case 'sync-teamup': syncTeamup(false); break;
+    case 'handoff-email': { const rv = emailReview(p); if (!rv) { notice('Review the email first.'); break; } if (!confirm('Create a Constant Contact draft from this email? Nothing will be sent or scheduled.')) break; const [f] = emailRange(); handoff('email-draft', { subject: p.newsletterTitle, weekOf: f, name: `${p.newsletterTitle} ${f}`, html: emailHtml(p) }, { by: rv.by, at: rv.at }); break; }
+    case 'save-key': { const v = ($('#workspace-key')?.value || '').trim(); try { if (v) localStorage.setItem(SERVER_KEY, v); else localStorage.removeItem(SERVER_KEY); } catch {} render(); notice(v ? 'Workspace key saved in this browser.' : 'Workspace key removed from this browser.'); break; }
+    case 'goto-calendar': go('calendar'); break;
+    case 'export-teamup': { const items = p.events.filter((e) => !e.teamupUid && !e.sentToTeamup && channelOn(e, 'calendar') && e.status !== 'cancelled'); const bad = items.filter(calIssue); if (!items.length) { notice('Nothing to send. Everything is in Teamup.'); break; } if (bad.length) { notice('Fix the events listed first.'); break; } if (!confirm(`Download ${items.length} event(s) for Teamup? They’ll be marked as sent so they can’t be sent twice.`)) break; download(`post-${slug(p.number)}-for-teamup-${todayAz()}.csv`, teamupCsv(p, items), 'text/csv;charset=utf-8'); items.forEach((e) => { e.sentToTeamup = todayAz(); }); save(); render(); notice('File downloaded. Import it into Teamup, then bring the Teamup file back in here.'); break; }
+    case 'mark-reviewed': { const by = $('#review-by').value.trim(); if (!by || !$('#review-ok').checked) { notice('Add your name and tick the box.'); break; } p.review = { ...(p.review || {}), [reviewKey()]: { by, at: new Date().toISOString(), hash: hashText(emailHtml(p)) } }; save(); render(); notice('Marked as reviewed.'); break; }
+    case 'gfx-all': { const e = gfxSelected(p); document.querySelectorAll('canvas[data-gfx]').forEach((cv, i) => setTimeout(() => downloadCanvas(cv, `post-${slug(p.number)}-${e.date}-${slug(e.title)}-${cv.dataset.gfx}.png`), i * 400)); notice('Four graphics downloading.'); break; }
+    case 'copy-email': if (!emailReview(p) && !confirm('This email hasn’t been reviewed yet. Copy it anyway as a draft?')) break; copy(emailHtml(p), 'Email code copied. Paste it into a Constant Contact custom code email.'); break;
+    case 'download-email': download(`post-${slug(p.number)}-email-${emailRange()[0]}${emailReview(p) ? '' : '-DRAFT'}.html`, emailHtml(p), 'text/html'); notice('Email file downloaded. Nothing has been sent.'); break;
+    case 'copy-today': copy(socialDraft(p, todayAz()).text, 'Post copied. Paste it into Facebook.'); break;
+    case 'goto-social': go('social'); break;
+    case 'prev-week': view.socialWeek = dayAdd(view.socialWeek || weekStart(todayAz()), -7); render(); break;
+    case 'next-week': view.socialWeek = dayAdd(view.socialWeek || weekStart(todayAz()), 7); render(); break;
+    case 'play-slides': playSlides(); break;
+    case 'stop-slides': stopSlides(); break;
+    case 'download-slides': { const cvs = [...document.querySelectorAll('canvas[data-slide]')], evs = signEvents(p); cvs.forEach((cv, i) => setTimeout(() => downloadCanvas(cv, `post-${slug(p.number)}-${evs[i].date}-${slug(evs[i].title)}.png`), i * 400)); notice(`${cvs.length} slide(s) downloading.`); break; }
+    case 'post-brandmark': imageTarget = 'brandmark'; $('#image-input').value = ''; $('#image-input').click(); break;
+    case 'add-post': { const name = prompt('Post name (for example, Sample Memorial Post 12):'); if (!name?.trim()) break; const number = prompt('Post number:'); if (!number?.trim()) break; const np = newPost(name.trim(), number.trim()); db.posts[np.id] = np; db.selected = np.id; save(); go('setup'); notice('New Post created. Add its details.'); break; }
+    case 'backup': download(`post-workspace-backup-${todayAz()}.json`, JSON.stringify(db, null, 2), 'application/json'); break;
+    case 'restore': $('#restore-input').value = ''; $('#restore-input').click(); break;
+  }
+}
+$('#restore-input').addEventListener('change', async (ev) => {
+  const f = ev.target.files?.[0]; if (!f) return;
+  try {
+    const o = JSON.parse(await f.text());
+    if (!o.posts || !Object.values(o.posts).every((x) => Array.isArray(x.events))) { notice('That is not a Post workspace backup.'); return; }
+    if (!confirm('Replace everything saved in this browser with this backup?')) return;
+    db = o; if (!db.posts[db.selected]) db.selected = Object.keys(db.posts)[0]; save(); go('home'); notice('Backup opened.');
+  } catch { notice('That backup could not be opened.'); }
+});
+$('#ics-input').addEventListener('change', async (ev) => {
+  const f = ev.target.files?.[0]; if (!f) return;
+  const text = await f.text();
+  if (!/BEGIN:VCALENDAR/.test(text)) { notice('That isn’t a calendar (.ics) file. Export iCalendar from Teamup.'); return; }
+  const r = importTeamup(cur(), text); r.source = 'file';
+  if (!r.count) { notice('No events found in that file.'); return; }
+  save(); render(); notice(`Teamup import: ${r.added} new, ${r.updated} updated${r.missing ? `, ${r.missing} no longer in Teamup` : ''}.`);
+});
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[data-page],[data-action],[data-edit],[data-social-copy],[data-social-reset],[data-slide-download],[data-gfx-download]'); if (!t) return;
+  if (t.dataset.page) return go(t.dataset.page);
+  if (t.dataset.action) return action(t.dataset.action, t);
+  const p = cur();
+  if (t.dataset.edit) { page = 'events'; editing = t.dataset.edit; pendingImage = undefined; draft = null; render(); }
+  if (t.dataset.socialCopy) { const ta = document.querySelector(`[data-social-text="${t.dataset.socialCopy}"]`); copy(ta.value, 'Post copied. Paste it into Facebook.'); }
+  if (t.dataset.socialReset) { const d = t.dataset.socialReset; if (p.social[d]) { delete p.social[d].text; } save(); render(); }
+  if (t.dataset.gfxDownload) { const e = gfxSelected(p), k = t.dataset.gfxDownload; downloadCanvas(document.querySelector(`canvas[data-gfx="${k}"]`), `post-${slug(p.number)}-${e.date}-${slug(e.title)}-${k}.png`); }
+  if (t.dataset.slideDownload) { const i = +t.dataset.slideDownload, e = signEvents(p)[i]; downloadCanvas(document.querySelector(`canvas[data-slide="${i}"]`), `post-${slug(p.number)}-${e.date}-${slug(e.title)}.png`); }
+});
+document.addEventListener('input', (ev) => {
+  const t = ev.target, p = cur();
+  if (t.dataset.socialText) {
+    const d = t.dataset.socialText; p.social[d] = { ...(p.social[d] || {}), text: t.value, status: p.social[d]?.status || 'draft' }; save();
+    const sec = t.closest('.day'), hint = sec?.querySelector('.controls .hint');
+    if (hint && !/Your edited version/.test(hint.textContent)) hint.textContent = 'Your edited version.' + (/Picture available/.test(hint.textContent) ? ' Picture available from the event.' : '');
+    const box = sec?.querySelector('.controls > div');
+    if (box && !box.querySelector('[data-social-reset]')) box.insertAdjacentHTML('afterbegin', `<button class="quiet" data-social-reset="${d}">Use automatic draft</button>`);
+  }
+  if (t.id === 'email-title' || t.id === 'email-intro') { if (t.id === 'email-title') p.newsletterTitle = t.value; else p.emailIntro = t.value; save(); $('#email-frame').srcdoc = emailHtml(p); }
+});
+document.addEventListener('change', (ev) => {
+  const t = ev.target, p = cur();
+  if (t.id === 'post-select') { db.selected = t.value; save(); go('home'); }
+  if (t.dataset.socialStatus) { const d = t.dataset.socialStatus; p.social[d] = { ...(p.social[d] || {}), status: t.value }; save(); notice('Status saved.'); }
+  if (['cal-from', 'cal-to', 'email-from', 'email-to'].includes(t.id)) {
+    const [pre, end] = t.id.split('-'); view[pre + (end === 'from' ? 'From' : 'To')] = t.value; render();
+  }
+  if (t.id === 'sign-days') { view.signDays = +t.value; render(); }
+  if (t.id === 'gfx-event') { view.gfx = t.value; render(); }
+});
+document.addEventListener('submit', (ev) => {
+  ev.preventDefault(); const p = cur();
+  if (ev.target.id === 'event-form') {
+    const v = readEventForm(ev.target);
+    if (!v.title || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) { notice('Add an event name and date.'); return; }
+    if (v.end && v.start && v.end <= v.start) { notice('End time must be after start time.'); return; }
+    const idx = p.events.findIndex((e) => e.id === editing);
+    const base = idx >= 0 ? p.events[idx] : { id: uid(), image: '' };
+    const next = { ...base, ...v, image: pendingImage ?? base.image ?? '' };
+    if (base.teamupUid) { for (const k of ['title', 'date', 'start', 'end', 'location', 'details', 'repeat']) next[k] = base[k]; next.channels.calendar = true; }
+    const shown = [...ev.target.querySelectorAll('[name^="cx-"]')].map((n) => n.name.slice(3));
+    next.cancelledDates = [...new Set([...(base.cancelledDates || []).filter((d) => !shown.includes(d)), ...v.cancelledDates])].sort();
+    next.cancelledHere = v.status === 'cancelled';
+    next.imageOk = !!next.image && v.imageOk;
+    if (idx >= 0) p.events[idx] = next; else p.events.push(next);
+    pendingImage = undefined; draft = null; editing = null; save(); render(); notice('Event saved.');
+  }
+  if (ev.target.id === 'setup-form') {
+    const fd = new FormData(ev.target);
+    for (const k of ['name', 'number', 'location', 'address', 'website', 'newsletterTitle', 'facebook', 'who', 'place', 'emailMarkUrl']) p[k] = String(fd.get(k) ?? '').trim() || (['name', 'number', 'newsletterTitle'].includes(k) ? p[k] : '');
+    save(); render(); notice('Post details saved.');
+  }
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('#slideshow').hidden) stopSlides(); });
+render();
+// Quietly refresh from Teamup on open when a key is saved and the last sync is over 30 minutes old.
+{ const p = cur(), last = Date.parse(p.sync?.at || 0); if (workspaceKey() && (!last || Date.now() - last > 30 * 60e3)) syncTeamup(true); }

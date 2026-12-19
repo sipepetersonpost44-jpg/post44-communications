@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>American Legion Sipe-Peterson Post 44 · Communications</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="lockup" aria-label="American Legion, Sipe-Peterson Post 44">
+    <!-- Approved American Legion primary brand mark (TAL-brand-primary-RGB, legion.org), used unchanged. -->
+    <img id="brandmark" class="brandmark" alt="The American Legion" hidden>
+    <span id="brandmark-fallback" class="brandmark-text">The American Legion</span>
+    <span class="lockup-rule" aria-hidden="true"></span>
+    <span class="lockup-label"><span>Sipe-Peterson</span><span>Post 44</span></span>
+  </div>
+  <p class="heart" aria-label="The Heart of Old Town Scottsdale"><span class="heart-the">The</span> <span class="heart-script">Heart</span> <span class="heart-of">of</span><br><span class="heart-town">Old Town Scottsdale</span></p>
+</header>
+<div class="shell">
+  <aside class="sidebar">
+    <nav aria-label="Main navigation" id="nav">
+      <button data-page="home"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-home"></use></svg><span>This Week</span></button>
+      <button data-page="events"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-events"></use></svg><span>Events</span></button>
+      <button data-page="calendar"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-teamup"></use></svg><span>Teamup</span></button>
+      <button data-page="email"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-email"></use></svg><span>Member Email</span></button>
+      <button data-page="social"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-social"></use></svg><span>Facebook</span></button>
+      <button data-page="graphics"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-graphics"></use></svg><span>Graphics</span></button>
+      <button data-page="signage"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-signage"></use></svg><span>Signage</span></button>
+    </nav>
+    <div class="side-bottom">
+      <button data-page="setup"><svg class="ic" aria-hidden="true"><use href="assets/icons/lucide-sprite.svg#i-setup"></use></svg><span>Post Setup</span></button>
+      <label for="post-select" class="switch-label" hidden>Switch Post</label>
+      <select id="post-select" hidden></select>
+    </div>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<footer class="foot">
+  <p class="foot-post"><strong>American Legion Sipe-Peterson Post 44</strong> · 7145 E. 2nd Street, Scottsdale, AZ 85251 · <em>Best Damn Post in the West</em></p>
+  <p class="credit">Powered by <a href="https://thesensibleplan.com" target="_blank" rel="noopener">The Sensible Plan</a> · Trial version: nothing is sent or posted automatically.</p>
+</footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="slideshow" hidden></div>
+<input type="file" id="image-input" accept="image/png,image/jpeg,image/webp" hidden>
+<input type="file" id="restore-input" accept="application/json,.json" hidden>
+<input type="file" id="ics-input" accept=".ics,text/calendar" hidden>
+<script src="app.js"></script>
+</body>
+</html>

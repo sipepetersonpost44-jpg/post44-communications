@@ -1,2 +1,86 @@
-# post44-communications
-Communications workspace for American Legion Sipe-Peterson Post 44: Teamup events into the weekly email, Facebook posts, graphics and OptiSigns screens. Powered by The Sensible Plan.
+# American Legion Sipe-Peterson Post 44 — Communications Workspace
+
+Post 44's workspace for turning Teamup events into the weekly member email ("This Week at Post 44"), daily Facebook posts, event graphics and OptiSigns screens. Powered by The Sensible Plan.
+
+Layout: the workspace is in `site/` (`index.html`, `styles.css`, `app.js`, `assets/`); server functions are in `netlify/functions/` with shared code in `netlify/lib/`. No build step, no npm packages, no paid services.
+
+## Server (Netlify Functions)
+
+| Endpoint | What it does | Never does |
+|---|---|---|
+| `GET /api/teamup-sync` | Reads Post 44's Teamup iCalendar feed on the server and returns it to the workspace, which updates events by Teamup ID (no duplicates) | Write to Teamup; reveal the feed address |
+| `POST /api/handoff` | Passes an **approved** item (named approver) to the matching Make webhook, with only whitelisted fields | Send or schedule email, post directly to Facebook, pass internal notes. In test mode (default) it sends nothing at all |
+
+Settings (Netlify › Project configuration › Environment variables). Set them there, never in code or chat:
+
+| Variable | Needed for | Notes |
+|---|---|---|
+| `WORKSPACE_KEY` | Everything | A long random phrase (16+ characters). Officers enter it once per browser under Post Setup. Without it the server refuses all requests. |
+| `TEAMUP_ICS_FEED_URL` | Teamup sync | The **read-only** iCalendar feed link from Teamup (Preferences › iCalendar feeds). Must be https on teamup.com. |
+| `HANDOFF_MODE` | Hand-offs | Leave unset for test mode. Set to `live` only after the Make webhooks are approved and tested. |
+| `MAKE_API_KEY` | Hand-offs (live) | The key in the Make webhook keychain; sent as `x-make-apikey`. |
+| `MAKE_WEBHOOK_EMAIL`, `MAKE_WEBHOOK_FACEBOOK`, `MAKE_WEBHOOK_DRIVE` | Hand-offs (live) | Make webhook addresses (must be `https://hook.<zone>.make.com/...`). |
+
+OptiSigns upload is defined but switched off until a test playlist exists and it has been tested.
+
+The workspace still works without the server: it shows "Not connected" and the manual Teamup file import remains.
+
+**Deploying:** functions deploy only from Git (continuous deployment) or the Netlify CLI. Drag-and-drop deploys publish the pages but not the functions. Connect the Post 44 GitHub repository to the Post 44 Netlify account; every branch and pull request then gets its own preview link.
+
+## How it fits together
+
+| Job | Tool | What the workspace does |
+|---|---|---|
+| Event facts (title, date, time, place, description, repeats) | **Teamup** (the source) | Imports a Teamup **.ics** export. Re-importing updates events by Teamup's event ID and never creates copies. Teamup facts are read-only here. |
+| Weekly member email | **Constant Contact** | Builds "This Week at Post 44" as Custom Code HTML. Constant Contact adds the unsubscribe link and address. |
+| Daily posts | **Facebook** | Drafts one post per day from the events; volunteers edit, copy and post. |
+| Graphics | Facebook / Teamup | 1080×1080 square post, 1920×1005 Facebook event cover, 1200×675 Teamup event image. |
+| Screens | **OptiSigns** | 1920×1080 PNG slides to upload to OptiSigns. |
+
+Nothing is sent, posted or uploaded automatically. A person reviews and publishes every item.
+
+### Events added here first
+If an event isn't in Teamup yet, it can be added here and downloaded as a Teamup CSV (Settings › Import Events in Teamup). Once downloaded it's marked "sent", so it can't be sent twice. The next Teamup import matches it by title and date and links it to the Teamup event rather than adding a copy.
+
+### Cancellations
+- Cancelled in Teamup (status Cancelled) → shown as cancelled everywhere.
+- Cancelled here → whole event, or single dates of a repeating event. The email shows "CANCELLED", Facebook gives a "Please note" line and signage shows a Cancelled slide. Also remove the date in Teamup.
+- Events that disappear from a later Teamup file are flagged "Not in latest Teamup file", never silently deleted.
+
+### Privacy
+Internal notes are never included in the email, the Facebook drafts, the Teamup file, the graphics or the slides. The Sensible Plan credit appears only in the workspace footer, never in member-facing outputs.
+
+## Brand
+- Primary American Legion brand mark (`assets/american-legion-brandmark.png`, TAL-brand-primary-RGB as supplied, unchanged), locked up with "Sipe-Peterson / Post 44" following the Legion sub-branding guidelines (mark, thin rule, two-line label).
+- Legion Blue `#1B3D6D`, Legion Red `#D72131`.
+- "The Heart of Old Town Scottsdale": Roboto (bold) with Great Vibes script for "Heart". Both are free, open-licence fonts, self-hosted in `assets/fonts`, chosen as the closest free match to the Post 44 badge lettering.
+- "Best Damn Post in the West" on This Week, the email footer and the workspace footer.
+- Icons: Lucide (ISC licence), `assets/icons/lucide-sprite.svg`.
+- In emails the brand mark appears only once its web address is added under Post Setup (upload it to Constant Contact's Library and copy the image link). Until then the email uses "American Legion" in text.
+
+## Where the data lives (read before relying on it)
+Event facts live in **Teamup**, which the Post already shares. Everything added in the workspace (pictures, channel choices, cancellations marked here, internal notes, Facebook drafts, email review) is stored in **the browser's local storage on one computer** (key `sensible-post-v1`).
+
+What that means:
+- **Shared access:** none. Each volunteer's browser has its own separate copy.
+- **Handover:** only by Post Setup › Save a Backup, then giving the file to the next person (who uses Open a Backup).
+- **Backups:** manual. Clearing browser data, a new computer or a different browser loses everything not in a backup.
+- **Continuity:** acceptable for one officer running a trial. It is not a shared organisational database and must not be treated as one.
+
+Because Teamup holds the facts, the worst-case loss is the workspace layer (pictures, notes, drafts), and a fresh Teamup import rebuilds the event list.
+
+### Recommended shared-data options (not built; awaiting approval)
+1. **Google Sheet + Apps Script web app (free):** the workspace reads and writes one sheet. The script runs as the Post's Google account, and access can be limited to named Google accounts. Built-in version history and an easy export. Best fit if the Post has a shared Google account.
+2. **Netlify Identity + Netlify Blobs (free tier):** invite-only volunteer logins on the existing Netlify site, with data stored by Netlify. Netlify reversed its deprecation of Identity in February 2026, so it is still supported. Keeps everything on one platform.
+3. **Supabase free tier:** a proper database with logins and row-level security. Most robust, but the most setup, and free projects pause when inactive.
+
+Recommendation: option 1 for Post 44 (free, familiar, easy for the next officer to inspect), with weekly backups until it's in place.
+
+## Deploying
+Preview first: push to a branch or open a pull request in the Post 44 GitHub repository; Netlify builds a deploy preview with its own link. Merge to the main branch only after approval. (For a pages-only look without the server, `site/` can still be dragged onto https://app.netlify.com/drop.)
+
+## Rollback
+- Git: Phase 1 is on branch `phase1-server`. The version before it is tagged `pre-phase1-restore-point` (branch `post44-brand`); the original generic version is tagged `v1-generic-restore-point`.
+- Server only: unset `HANDOFF_MODE` (back to test mode) or remove `WORKSPACE_KEY` (server refuses everything) without redeploying.
+- Netlify: Deploys › select the previous deploy › Publish deploy.
+- Data: saved v1 data upgrades automatically and without loss (the email title "Post 44 News" becomes "This Week at Post 44"). The old version ignores the new fields, so rolling back keeps events.
