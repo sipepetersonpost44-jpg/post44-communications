@@ -1,4 +1,4 @@
-# American Legion Sipe-Peterson Post 44 — Communications Workspace
+# The Orderly Room: American Legion Sipe-Peterson Post 44 communications workspace
 
 Post 44's workspace for turning Teamup events into the weekly member email ("This Week at Post 44"), daily Facebook posts, event graphics and OptiSigns screens. Powered by The Sensible Plan.
 

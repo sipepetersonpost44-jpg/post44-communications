@@ -29,7 +29,9 @@ h2{font-size:1.35rem;margin:0 0 .6em}
 .top-right{display:flex;align-items:center;gap:10px}
 .switch-label{font-size:.8rem}
 .shell{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:calc(100vh - 170px)}
-.sidebar{background:#fff;border-right:1px solid var(--line);padding:22px 16px;display:flex;flex-direction:column;justify-content:space-between;gap:24px}
+.sidebar{background:#fff;border-right:1px solid var(--line);padding:22px 16px;display:flex;flex-direction:column;gap:24px}
+.sidebar .side-bottom{margin-top:auto}
+.product-name{margin:0 0 -8px;padding:0 16px;font-size:.74rem;font-weight:800;letter-spacing:.08em;white-space:nowrap;text-transform:uppercase;color:var(--legion-red,#D72131)}
 .sidebar nav{display:flex;flex-direction:column;gap:6px}
 .sidebar button{all:unset;cursor:pointer;display:flex;align-items:center;gap:12px;padding:13px 16px;border-radius:8px;font-weight:650;color:var(--ink)}
 .ic{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-5px}
@@ -220,6 +222,7 @@ html{font-size:19px}
 .toast-btn[data-toast="undo"]{background:#fff;color:var(--post)}
 @media (max-width:760px){
   html{font-size:18px}
+  .product-name{display:none}
   .card-today{padding:18px}
   #toast{bottom:16px;width:94vw;max-width:none}
   .side-bottom{justify-content:flex-end;border-top:0;padding-top:0}

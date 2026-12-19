@@ -1,5 +1,5 @@
 'use strict';
-// American Legion Sipe-Peterson Post 44 communications workspace. Powered by The Sensible Plan.
+// The Orderly Room: American Legion Sipe-Peterson Post 44 communications workspace. Powered by The Sensible Plan.
 // Teamup is the source of event facts. Workspace data (pictures, channels, notes, drafts) stays in this browser
 // under its own key until a shared store is approved. Member-facing outputs carry only Post 44 branding.
 
@@ -136,7 +136,7 @@ function applyBrand() {
   const many = Object.keys(db.posts).length > 1;
   $('#post-select').hidden = !many; $('.switch-label').hidden = !many;
   $('#post-select').innerHTML = Object.values(db.posts).map((x) => `<option value="${html(x.id)}" ${x.id === p.id ? 'selected' : ''}>${html(x.name)}</option>`).join('');
-  document.title = `${TITLES[page] || 'This Week'} · American Legion ${p.name}`;
+  document.title = `${TITLES[page] || 'Today'} · The Orderly Room · American Legion ${p.name}`;
   const navPage = OFFICER_PAGES.includes(page) ? 'officer' : page;
   document.querySelectorAll('.sidebar [data-page]').forEach((b) => { b.classList.toggle('active', b.dataset.page === navPage); if (b.dataset.page === navPage) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
