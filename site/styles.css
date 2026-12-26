@@ -224,6 +224,7 @@ select,input,textarea,iframe,canvas{max-width:100%}
   .controls,.weekbar,.dayhead{align-items:stretch;flex-wrap:wrap}
   .field.inline{display:block}
   .hint,.lede,.status,.task-card{overflow-wrap:anywhere}
+}
 /* ---------- Easy mode for older volunteers: big type, big buttons, plain status words ---------- */
 html{font-size:19px}
 .hint,.lede,small{color:#3a4250}
